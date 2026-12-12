@@ -1,0 +1,15 @@
+# What THIS repo delivers to a cluster: the template CR + its task text
+# (the agent's environment briefing) as a ConfigMap under the name the CR's
+# taskTemplate references. Decision fields: model stays EMPTY (the env's
+# AgentProfile decides); per-env divergence rides the field-wise instance
+# merge until AgentProfile grows per-template overlays.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - template.yaml
+generatorOptions:
+  disableNameSuffixHash: true   # taskTemplate.configMap references a STATIC name
+configMapGenerator:
+  - name: pr-review-tasks
+    files:
+      - pr-review.txt=tasks/pr-review.txt

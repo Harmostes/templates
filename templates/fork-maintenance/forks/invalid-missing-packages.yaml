@@ -1,0 +1,8 @@
+# A deliberately INVALID def (the hard-error case, #564): go_test entries
+# without explicit packages must be a hard error, never a silent ./...
+# The CI asserts the validator rejects this def.
+name: invalid-example
+validation:
+  go_test:
+    - module: .
+      timeout: 60s

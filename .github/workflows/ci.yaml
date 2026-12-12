@@ -1,0 +1,461 @@
+# The templates monorepo's gates — one job set per template directory.
+# Each job is the verbatim port of the standalone repo it came from
+# (Harmostes-template-* until the 2026-12-14 consolidation, #1073), with two
+# adaptations:
+#   1. defaults.run.working-directory scopes the job to ITS template dir
+#      (all suites use relative paths, so nothing else moves).
+#   2. conformance runs -objects against the template's OWN directory — a
+#      workspace-wide scan would feed fork-maintenance's resolver Deployment
+#      to pr-review's no-workloads conformance run.
+# Kernel pins are PER-TEMPLATE state (bumped in their own trains): the drift
+# guards compare vendored content against the pinned tag, so a pin bump must
+# ride the sync that makes the copy match.
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  # ── fork-maintenance ────────────────────────────────────────────────
+  fm-engine-contracts:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: templates/fork-maintenance
+    steps:
+      - uses: actions/checkout@v4
+      # PIN the yq flavor to PRODUCTION (the worker image apt-installs
+      # Debian's yq = mikefarah v4; the runner's preinstalled yq differs and
+      # degraded a group-def parse in CI — 2026-11-01). One line to bump.
+      - run: |
+          curl -fsSL --retry 5 --retry-all-errors -o /usr/local/bin/yq https://github.com/mikefarah/yq/releases/download/v4.44.3/yq_linux_amd64
+          chmod +x /usr/local/bin/yq
+          yq --version
+      - name: release identity + conflict contract (verbatim suites)
+        run: |
+          bash scripts/tests/derive-release-version.test.sh
+          bash scripts/tests/conflict-contract.test.sh
+          bash scripts/tests/group-defs.test.sh
+          bash scripts/tests/mapping-marker-gate.test.sh
+          bash scripts/tests/mapping-row-pattern.test.sh
+          bash scripts/tests/mapping-propagate.test.sh
+          bash scripts/tests/trunk-conflict-context.test.sh
+          bash scripts/tests/fork-health.test.sh
+          bash scripts/tests/fork-alert.test.sh
+          bash scripts/tests/payload-parity.test.sh
+          bash scripts/tests/release-refs.test.sh
+      - name: group-def schema gate (validator accepts the shape, rejects the broken ones)
+        run: |
+          set -euo pipefail
+          TMP=$(mktemp -d)
+          mkdir -p "$TMP/checks" "$TMP/forks"
+          cp checks/validate-fork.sh "$TMP/checks/"
+          cp checks/testdata/group/ok.yaml "$TMP/forks/g-ok.yaml"
+          cp checks/testdata/group/bad-both.yaml "$TMP/forks/g-bad.yaml"
+          bash "$TMP/checks/validate-fork.sh" g-ok "$TMP" > /dev/null
+          if bash "$TMP/checks/validate-fork.sh" g-bad "$TMP" 2>/dev/null; then
+            echo "::error::group def with include+exclude must be REJECTED"; exit 1
+          fi
+          echo "group schema: accepted ok.yaml, rejected bad-both.yaml ✓"
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - name: go_test gate fixture (behavioral proof, #564 — four assertions)
+        # 1: absent validation block → exit 0 (no checks declared, no error)
+        # 2: broken behavior (mutation) → exit 1 — the gate BLOCKS
+        # 3: behavior restored → exit 0 — the gate passes on green
+        # 4: forgotten packages key → exit 1 — hard error, never silent ./...
+        run: |
+          set -euo pipefail
+          FIXTURE=checks/testdata/gotest-fixture
+          TMP=$(mktemp -d)
+          # MUST mirror the deployed layout: <MAINT_DIR>/checks/validate-fork.sh
+          mkdir -p "$TMP/checks"
+          cp checks/validate-fork.sh "$TMP/checks/"
+          cp -r "$FIXTURE/forks" "$FIXTURE/work" "$TMP/"
+          bash "$TMP/checks/validate-fork.sh" empty "$TMP/work" >/dev/null 2>&1 \
+            || { echo "::error::empty validation block must exit 0"; exit 1; }
+          sed -i 's/return 2/return 3/' "$TMP/work/badpkg/bad.go"
+          if bash "$TMP/checks/validate-fork.sh" smoke "$TMP/work" >/dev/null 2>&1; then
+            echo "::error::go_test gate did NOT block broken behavior (mutation survived)"; exit 1
+          fi
+          sed -i 's/return 3/return 2/' "$TMP/work/badpkg/bad.go"
+          bash "$TMP/checks/validate-fork.sh" smoke "$TMP/work" >/dev/null 2>&1 \
+            || { echo "::error::go_test gate failed on green behavior"; exit 1; }
+          if bash "$TMP/checks/validate-fork.sh" nopackages "$TMP/work" >/dev/null 2>&1; then
+            echo "::error::missing packages must be a hard error, not a silent ./..."; exit 1
+          fi
+          echo "go_test gate fixture: blocked broken behavior, passed green, errored on bad def ✓"
+
+  fm-extension-drift:
+    runs-on: ubuntu-latest
+    needs: fm-engine-contracts
+    defaults:
+      run:
+        working-directory: templates/fork-maintenance
+    env:
+      KERNEL_CHART: "1.11.13"
+    steps:
+      - uses: actions/checkout@v4
+      - name: extension CM coverage — the file list covers the whole directory
+        run: |
+          set -euo pipefail
+          files=$(sed -n '/name: litellm-provider-extension/,/^  - name:/p' kustomization.yaml \
+            | grep -oE 'litellm-provider/[^=]*' | sed 's|litellm-provider/||' | sort -u)
+          dir=$(ls litellm-provider | sort)
+          if [ "$files" != "$dir" ]; then
+            echo "::error::CM file list does not cover the extension directory"
+            diff <(printf '%s\n' "$dir") <(printf '%s\n' "$files") || true
+            exit 1
+          fi
+          echo "extension CM coverage: $(printf '%s\n' "$dir" | wc -l) files, complete ✓"
+      - name: the pinned litellm-provider copy matches the kernel at the pin
+        # The resolver's pi extension is a verbatim copy of the kernel's
+        # extensions/litellm-provider/ (the same source the worker image
+        # bakes in). This is the drift ALARM: a kernel extension change
+        # without re-copying here fails this repo's CI.
+        run: |
+          git clone --depth 1 --branch v${{ env.KERNEL_CHART }} https://github.com/Harmostes/harmostes /tmp/kernel
+          diff -r /tmp/kernel/extensions/litellm-provider litellm-provider && echo "extension copy matches the kernel pin ✓" \
+            || { echo "::error::litellm-provider copy has drifted from the kernel pin — re-copy and commit"; exit 1; }
+
+  fm-skill-drift:
+    runs-on: ubuntu-latest
+    needs: fm-engine-contracts
+    defaults:
+      run:
+        working-directory: templates/fork-maintenance
+    steps:
+      - uses: actions/checkout@v4
+      - name: the agents repo's verbatim skill copy matches THIS repo (#606 retarget)
+        # The templates monorepo is CANONICAL (three-tier 3a); the agents
+        # repo's skills/fork-maintenance/templates/ are verbatim copies an
+        # agent loads. This job is the drift ALARM: an engine edit here
+        # without the matching agents-repo sync fails CI.
+        # agents went PRIVATE (2026-10-29) and GitHub abuse-throttles this
+        # PAT's git ops from runner IPs — so the copy arrives via the REST
+        # tarball (api.github.com is a separate bucket; the freshness
+        # workflow proved it), never via a git clone.
+        env:
+          GH_TOKEN: ${{ secrets.HARMOSTES_GITHUB_TOKEN }}
+        run: |
+          gh api repos/tibrezus/agents/tarball/main > /tmp/agents.tar.gz
+          mkdir -p /tmp/agents
+          tar -xzf /tmp/agents.tar.gz -C /tmp/agents --strip-components=1
+          HARMOSTES_TEMPLATE_DIR="$GITHUB_WORKSPACE/templates/fork-maintenance" bash /tmp/agents/skills/fork-maintenance/scripts/check-drift.sh
+
+  fm-cr-conformance:
+    runs-on: ubuntu-latest
+    env:
+      KERNEL_CHART: "1.11.13"  # carries tools/conformance -allow-workloads (the component-localization conformance mode)
+    steps:
+      - uses: actions/checkout@v4
+      - name: checkout the kernel at the pinned tag (public repo; chart/crds is single-sourced)
+        uses: actions/checkout@v4
+        with:
+          repository: Harmostes/harmostes
+          ref: v${{ env.KERNEL_CHART }}
+          path: kernel
+      - name: locate the CRDs
+        run: ls kernel/chart/crds/
+      - name: conformance (the kernel-owned harness; scoped to THIS template's objects)
+        run: |
+          sudo mkdir -p /usr/local/kubebuilder/bin && sudo chown -R "$USER" /usr/local/kubebuilder
+          curl -sL --retry 5 --retry-all-errors "https://github.com/kubernetes-sigs/controller-tools/releases/download/envtest-v1.31.0/envtest-v1.31.0-linux-amd64.tar.gz" | tar -xz -C /tmp
+          mv /tmp/controller-tools/envtest/* /usr/local/kubebuilder/bin/
+          # run INSIDE the kernel checkout — it is its own Go module (the
+          # outer repo has no root go.mod; nested modules stay independent).
+          # -allow-workloads: this template ships the fork-conflict-resolver
+          # Deployment. -objects is the TEMPLATE DIR, never the workspace —
+          # the other templates must not leak into this validation.
+          ( cd kernel && go run ./tools/conformance -allow-workloads -crds "$GITHUB_WORKSPACE/kernel/chart/crds" -objects "$GITHUB_WORKSPACE/templates/fork-maintenance" )
+
+  fm-def-schema:
+    runs-on: ubuntu-latest
+    needs: fm-engine-contracts
+    defaults:
+      run:
+        working-directory: templates/fork-maintenance
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - name: the validator hard-rejects a def whose go_test omits packages
+        # (the ACCEPT path is the fixture proof in engine-contracts — it runs
+        # the REAL fixture defs, packages included, against real modules.)
+        run: |
+          set -euo pipefail
+          TMP=$(mktemp -d)
+          mkdir -p "$TMP/checks" "$TMP/forks" "$TMP/work"
+          cp checks/validate-fork.sh "$TMP/checks/"
+          cp forks/invalid-missing-packages.yaml "$TMP/forks/invalid-example.yaml"
+          if bash "$TMP/checks/validate-fork.sh" invalid-example "$TMP/work" >/dev/null 2>&1; then
+            echo "::error::go_test without packages must be a HARD error"; exit 1
+          fi
+          echo "def schema: invalid def rejected ✓"
+
+  # ── pr-review ───────────────────────────────────────────────────────
+  prr-conformance:
+    runs-on: ubuntu-latest
+    env:
+      CONFORMANCE_TAG: "v1.10.0" # the kernel release carrying tools/conformance (the CRD-owned harness)
+    steps:
+      - uses: actions/checkout@v4
+      - name: checkout the kernel at the pinned tag
+        uses: actions/checkout@v4
+        with:
+          repository: Harmostes/harmostes
+          ref: ${{ env.CONFORMANCE_TAG }}
+          path: kernel
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - name: install the envtest control plane
+        run: |
+          sudo mkdir -p /usr/local/kubebuilder/bin && sudo chown -R "$USER" /usr/local/kubebuilder
+          curl -sL --retry 5 --retry-all-errors "https://github.com/kubernetes-sigs/controller-tools/releases/download/envtest-v1.31.0/envtest-v1.31.0-linux-amd64.tar.gz" | tar -xz -C /tmp
+          mv /tmp/controller-tools/envtest/* /usr/local/kubebuilder/bin/
+      - name: CR conformance (the kernel-owned harness; scoped to THIS template's objects)
+        run: |
+          ( cd kernel && go run ./tools/conformance -crds "$GITHUB_WORKSPACE/kernel/chart/crds" -objects "$GITHUB_WORKSPACE/templates/pr-review" )
+
+  prr-drift:
+    runs-on: ubuntu-latest
+    env:
+      KERNEL_TAG: "v1.9.4"
+    defaults:
+      run:
+        working-directory: templates/pr-review
+    steps:
+      - uses: actions/checkout@v4
+      - name: checkout the kernel at the pinned tag
+        uses: actions/checkout@v4
+        with:
+          repository: Harmostes/harmostes
+          ref: ${{ env.KERNEL_TAG }}
+          path: kernel
+      - name: vendored plugins match the kernel's image content
+        run: |
+          set -euo pipefail
+          fail=0
+          for pair in "plugins/pr-review.sh:plugins/pr-review/pr-review.sh" "plugins/workspace.sh:plugins/workspace/workspace.sh" "plugins/git-host.sh:plugins/lib/git-host.sh"; do
+            mine="${pair%%:*}"; theirs="kernel/${pair##*:}"
+            if ! diff -q "$mine" "$theirs" >/dev/null 2>&1; then
+              echo "::error::DRIFT: $mine differs from $theirs — sync the vendored copy (or bump KERNEL_TAG after a kernel release)"; fail=1
+            fi
+          done
+          # (phase 4, #792: the chart no longer ships the task text — its
+          # byte-guard vs the chart retired; the task text's CONTRACT guards
+          # live in the task-contract job below, and its history is this
+          # template's own.)
+          [ "$fail" = 0 ] && echo "drift guards: all vendored plugins match the kernel ✓" || exit 1
+
+  # Phase 4 (#792): the task text's contract guards moved here with the
+  # text. Two legs: (a) the ported kernel suite — the text vs the KERNEL's
+  # plugins/gate/sweep/extension at KERNEL_TAG (the pair stays pinned);
+  # (b) the pillar/skill parity — the text vs the SERVED skill at the
+  # kernel-pinned agents rev (skills.rev), the #404/#680 check's new home.
+  prr-task-contract:
+    runs-on: ubuntu-latest
+    env:
+      KERNEL_TAG: "v1.9.4"
+    defaults:
+      run:
+        working-directory: templates/pr-review
+    steps:
+      - uses: actions/checkout@v4
+      - name: checkout the kernel at the pinned tag
+        uses: actions/checkout@v4
+        with:
+          repository: Harmostes/harmostes
+          ref: ${{ env.KERNEL_TAG }}
+          path: kernel
+          # no submodules: the .agents gitlink points at the PRIVATE agents
+          # repo; the parity step below reads the pinned REV from the tree
+          # (rev-parse needs no clone) and fetches content via the REST tarball
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: kernel/go.mod
+      - name: materialize the pinned agents content (REST tarball)
+        # agents went PRIVATE (2026-10-29) and git clones from runner IPs are
+        # abuse-throttled for this PAT — the content arrives via the REST
+        # tarball (api.github.com is a separate bucket), the pattern the
+        # fork-maintenance skill-drift job proved. The tree is extracted twice:
+        # $ws/agents (the parity step's base) and kernel/.agents (the empty
+        # gitlink dir — the contract suite resolves that path via pluginSource).
+        env:
+          GH_TOKEN: ${{ secrets.HARMOSTES_GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          REV="$(git -C kernel rev-parse HEAD:.agents)"
+          gh api "repos/tibrezus/agents/tarball/$REV" > /tmp/agents.tar.gz
+          mkdir -p "$GITHUB_WORKSPACE/agents"
+          tar -xzf /tmp/agents.tar.gz -C "$GITHUB_WORKSPACE/agents" --strip-components=1
+          # git materializes the .agents gitlink as an EMPTY directory — a
+          # symlink would nest inside it (kernel/.agents/agents) and silently
+          # resolve nothing. Fill the directory itself; missing dir fails loud.
+          tar -xzf /tmp/agents.tar.gz -C "$GITHUB_WORKSPACE/kernel/.agents" --strip-components=1
+      - name: task-text ↔ kernel contract suite
+        run: |
+          HARMOSTES_KERNEL_DIR="$GITHUB_WORKSPACE/kernel" go test ./contract/ -v
+      - name: pillar/skill parity (the served skill at the pinned agents rev)
+        # the materialize step above already extracted the pinned REV into
+        # $GITHUB_WORKSPACE/agents — this step only runs the checks
+        run: |
+          set -euo pipefail
+          python3 - "$GITHUB_WORKSPACE" <<'PY'
+          import os, re, sys
+          ws = sys.argv[1]
+          fail = []
+          def check(cond, msg):
+              if not cond: fail.append(msg)
+          _words = {"one":1,"two":2,"three":3,"four":4,"five":5,"six":6,"seven":7,"eight":8,"nine":9,"ten":10}
+          def _num(w): return int(w) if w.isdigit() else _words.get(w.lower())
+          def _pillar_count(text):
+              for pat in (r"[Cc]over(?:s|ing)? (\w+) CI quality pillars", r"(?:across|over) (\w+)(?: CI)? quality pillars"):
+                  for m in re.findall(pat, text):
+                      n = _num(m)
+                      if n is not None: return n
+              return None
+          def _header_count(text):
+              m = re.search(r"## The (\w+) pillars", text)
+              return _num(m.group(1)) if m else None
+          skill = open(f"{ws}/agents/skills/pr-review/SKILL.md").read()
+          prompt = open(f"{ws}/templates/pr-review/tasks/pr-review.txt").read()
+          n_skill, n_header = _pillar_count(skill), _header_count(skill)
+          if n_skill is None:
+              check(False, "SKILL states no extractable pillar count — fix the skill upstream and re-pin")
+          elif n_header is None:
+              check(False, "SKILL has no '## The N pillars' header")
+          elif n_skill != n_header:
+              check(False, f"SKILL inconsistent: description {n_skill} vs header {n_header}")
+          for marker, why in (
+              ("skill provides the", "prompt must defer methodology to the loaded skill"),
+              ("findings", "prompt lost the ledger findings[] contract"),
+              ("thread_ref", "prompt lost the posted-thread ledger marker"),
+          ):
+              check(marker in prompt, f"task text lost a contract marker: {why}")
+          if fail:
+              print("PARITY FAILED:", *fail, sep="\n  - ", file=sys.stderr); sys.exit(1)
+          print(f"pillar/skill parity green (skill pillars: {n_skill})")
+          PY
+
+  # ── wiki-lint ───────────────────────────────────────────────────────
+  wl-conformance:
+    runs-on: ubuntu-latest
+    env:
+      CONFORMANCE_TAG: "v1.10.0"
+    steps:
+      - uses: actions/checkout@v4
+      - name: checkout the kernel at the pinned tag
+        uses: actions/checkout@v4
+        with:
+          repository: Harmostes/harmostes
+          ref: ${{ env.CONFORMANCE_TAG }}
+          path: kernel
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - name: install the envtest control plane
+        run: |
+          sudo mkdir -p /usr/local/kubebuilder/bin && sudo chown -R "$USER" /usr/local/kubebuilder
+          curl -sL --retry 5 --retry-all-errors "https://github.com/kubernetes-sigs/controller-tools/releases/download/envtest-v1.31.0/envtest-v1.31.0-linux-amd64.tar.gz" | tar -xz -C /tmp
+          mv /tmp/controller-tools/envtest/* /usr/local/kubebuilder/bin/
+      - name: CR conformance (the kernel-owned harness; scoped to THIS template's objects)
+        run: |
+          ( cd kernel && go run ./tools/conformance -crds "$GITHUB_WORKSPACE/kernel/chart/crds" -objects "$GITHUB_WORKSPACE/templates/wiki-lint" )
+
+  wl-drift:
+    runs-on: ubuntu-latest
+    env:
+      KERNEL_TAG: "v1.9.2"
+    defaults:
+      run:
+        working-directory: templates/wiki-lint
+    steps:
+      - uses: actions/checkout@v4
+      - name: checkout the kernel at the pinned tag
+        uses: actions/checkout@v4
+        with:
+          repository: Harmostes/harmostes
+          ref: ${{ env.KERNEL_TAG }}
+          path: kernel
+      - name: vendored plugins match the kernel's image content
+        run: |
+          set -euo pipefail
+          fail=0
+          # vendored plugin copies (rig-emit is a directory — diff recursive)
+          for pair in "plugins/rig-emit:plugins/rig-emit" "plugins/wiki-lint.sh:plugins/wiki-lint/wiki-lint.sh" "plugins/git-push.sh:plugins/git-push/git-push.sh"; do
+            mine="${pair%%:*}"; theirs="kernel/${pair##*:}"
+            if ! diff -rq "$mine" "$theirs" >/dev/null 2>&1; then
+              echo "::error::DRIFT: $mine differs from $theirs — sync the vendored copy (or bump KERNEL_TAG after a kernel release)"; fail=1
+            fi
+          done
+          # the task text matches the chart's shipped copy
+          python3 - "$GITHUB_WORKSPACE" <<'PY' || fail=1
+          import sys, re
+          ws = sys.argv[1]
+          values = open(f"{ws}/kernel/chart/values.yaml").read()
+          m = re.search(r"  arch-sync\.txt: \|\n((?:(?!^  [a-zA-Z_][a-zA-Z0-9_.-]*: |^[a-zA-Z])[^\n]*\n)*)", values, re.M)
+          assert m, "chart task text (arch-sync.txt) not found"
+          chart_text = "\n".join(l[4:] if l.startswith("    ") else l for l in m.group(1).split("\n")).strip()
+          repo_text = open(f"{ws}/templates/wiki-lint/tasks/arch-sync.txt").read().strip()
+          sys.exit(0 if chart_text == repo_text else 1)
+          PY
+          [ "$fail" = 0 ] && echo "drift guards: all vendored content matches the kernel ✓" || exit 1
+
+  # ── noop ────────────────────────────────────────────────────────────
+  np-conformance:
+    runs-on: ubuntu-latest
+    env:
+      CONFORMANCE_TAG: "v1.10.0"
+    steps:
+      - uses: actions/checkout@v4
+      - name: checkout the kernel at the pinned tag
+        uses: actions/checkout@v4
+        with:
+          repository: Harmostes/harmostes
+          ref: ${{ env.CONFORMANCE_TAG }}
+          path: kernel
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - name: install the envtest control plane
+        run: |
+          sudo mkdir -p /usr/local/kubebuilder/bin && sudo chown -R "$USER" /usr/local/kubebuilder
+          curl -sL --retry 5 --retry-all-errors "https://github.com/kubernetes-sigs/controller-tools/releases/download/envtest-v1.31.0/envtest-v1.31.0-linux-amd64.tar.gz" | tar -xz -C /tmp
+          mv /tmp/controller-tools/envtest/* /usr/local/kubebuilder/bin/
+      - name: CR conformance (the kernel-owned harness; scoped to THIS template's objects)
+        run: |
+          ( cd kernel && go run ./tools/conformance -crds "$GITHUB_WORKSPACE/kernel/chart/crds" -objects "$GITHUB_WORKSPACE/templates/noop" )
+
+  np-drift:
+    runs-on: ubuntu-latest
+    env:
+      KERNEL_TAG: "v1.9.2"
+    defaults:
+      run:
+        working-directory: templates/noop
+    steps:
+      - uses: actions/checkout@v4
+      - name: checkout the kernel at the pinned tag
+        uses: actions/checkout@v4
+        with:
+          repository: Harmostes/harmostes
+          ref: ${{ env.KERNEL_TAG }}
+          path: kernel
+      - name: vendored plugins match the kernel's image content
+        run: |
+          set -euo pipefail
+          fail=0
+          # vendored plugin copies (rig-emit is a directory — diff recursive)
+          for pair in "plugins/rig-emit:plugins/rig-emit" "plugins/git-push.sh:plugins/git-push/git-push.sh" "plugins/noop.sh:plugins/noop/noop.sh"; do
+            mine="${pair%%:*}"; theirs="kernel/${pair##*:}"
+            if ! diff -rq "$mine" "$theirs" >/dev/null 2>&1; then
+              echo "::error::DRIFT: $mine differs from $theirs — sync the vendored copy (or bump KERNEL_TAG after a kernel release)"; fail=1
+            fi
+          done
+          [ "$fail" = 0 ] && echo "drift guards: all vendored content matches the kernel ✓" || exit 1

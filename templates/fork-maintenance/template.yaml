@@ -1,0 +1,42 @@
+# The fork-maintenance WorkflowTemplate — this repo IS the template's home
+# (three-tier phase 3a, ADR-0011 amendment): the pipeline shape, the engine
+# (scripts/), the checks, the hooks, and the skill live here, versioned by
+# git. The CR carries spec.source (#787): the MR-bridge proposes edits
+# against THIS file, and signed pushes to main land as revision identity.
+apiVersion: harmostes.dev/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: fork-maintenance
+spec:
+  description: Fork maintenance (fork-sync → noop → noop) — repo-carried, three-tier 3a
+  source:
+    forge: github
+    repo: Harmostes/templates
+    path: templates/fork-maintenance/template.yaml
+    branch: main
+    # HMAC secret for landing webhooks (pushes to THIS repo (the templates monorepo) → the
+    # controller's /webhook/templates/fork-maintenance). Per-environment
+    # Secret (dev: kubectl; prod: ExternalSecret) — absent secretRef means
+    # the template accepts no landings (fail closed).
+    secretRef:
+      name: harmostes-template-webhook
+      key: secret
+  scope:
+  - name: fork
+    kind: string
+    label: Fork
+    description: fork-maintenance registry name (forks/<name>.yaml)
+  prepare:
+    plugin:
+      name: fork-sync
+  agent:
+    enabled: false
+    model: none
+    taskTemplate:
+      name: none
+    gate:
+      plugin:
+        name: noop
+  deploy:
+    plugin:
+      name: noop

@@ -1,0 +1,49 @@
+# templates
+
+The harmostes workflow templates — **one repo, one directory each**. Until
+2026-12-14 these lived as four standalone repos (`harmostes-template-*`);
+the redundant prefix died with the consolidation (#1073).
+
+| Directory        | What it delivers                                                                     |
+|------------------|--------------------------------------------------------------------------------------|
+| `fork-maintenance` | The template CR + the fork-conflict-resolver Deployment + the whole engine payload (scripts/checks/hooks/skill) as pool-mounted ConfigMaps + the litellm-provider pi extension |
+| `pr-review`        | The template CR + the task text (the agent's briefing) + vendored plugins (pr-review, workspace, git-host) + the task-text ↔ kernel contract suite |
+| `wiki-lint`        | The template CR + the arch-sync task text + vendored plugins (rig-emit, wiki-lint, git-push) |
+| `noop`             | The template CR only — the deterministic-only pipeline                              |
+
+## Delivery
+
+Flux: one `GitRepository` (this repo) → one `Kustomization` per template
+directory (`templates/<name>`), each applying its own `kustomization.yaml`.
+The Kustomization names are the delivery identity — prune labels, ownership.
+
+Each template's `template.yaml` declares `spec.source` pointing back here
+(`repo: Harmostes/templates`, `path: templates/<name>/template.yaml`). That
+declaration drives:
+
+- **The MR-bridge propose path** — UI edits become branch+commit+PRs against
+  exactly `spec.source.path` in this repo (document mode).
+- **Landing correlation** — `POST /webhook/templates/<name>` (one webhook per
+  template, all on this repo, same HMAC secret) annotates a pending landing;
+  the controller's history recorder consumes it on the next spec append.
+  A push touching one template annotates all four — the recorders for
+  templates whose spec didn't change no-op and clear the annotation.
+
+## CI
+
+One workflow, per-template jobs (`fm-*`, `prr-*`, `wl-*`, `np-*`), each
+scoped to its directory (`working-directory` + conformance `-objects`).
+Kernel pins are **per-template state** — the drift guards compare vendored
+content against the pinned tag, so a pin bump must ride the sync that makes
+the copy match:
+
+| Template         | Conformance | Drift/contract |
+|------------------|-------------|----------------|
+| fork-maintenance | `v1.11.13` (`-allow-workloads`) | `v1.11.13` (extension copy) |
+| pr-review        | `v1.10.0` | `v1.9.4` (plugins + task-contract) |
+| wiki-lint        | `v1.10.0` | `v1.9.2` (plugins + chart task text) |
+| noop             | `v1.10.0` | `v1.9.2` (plugins) |
+
+The agents-repo references (`tibrezus/agents`) are deliberate: user
+configuration stays in the user's GitHub area; the private content arrives
+via REST tarball (`HARMOSTES_GITHUB_TOKEN`).
