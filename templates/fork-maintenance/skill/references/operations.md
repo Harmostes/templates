@@ -19,7 +19,7 @@ MAINT_DIR=/workspace ZAI_API_KEY=… /workspace/scripts/resolve-conflict.sh forg
 It recreates the conflict deterministically (re-merge upstream), drives
 **this skill** with the `needs-fix` payload (the engine binds pi via
 harmostes — `--skill --model --tools`; the protocol itself is
-harness-neutral — [SKILL.md](../SKILL.md#universality-and-fan-out-any-harness)),
+harness-neutral),
 then re-runs the gates as **proof** ([gate 6](safeguards.md)). On green it pushes the sync branch and auto-merges (+
 auto-releases if opted in) so the fork deploys. On failure it pushes the
 partial work and leaves the PR labelled `needs-conflict-resolution` for a

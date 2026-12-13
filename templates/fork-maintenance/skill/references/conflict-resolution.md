@@ -120,7 +120,7 @@ For full automation, the sync emits a `needs-fix` payload the agent consumes:
 }
 ```
 
-The agent runs the protocol above and pushes to the *same sync branch*. The existing PR re-runs validation; green → `auto-merge`. No special merge path — the agent is just another contributor whose edits must pass the gates. Fan-out units and return contracts for any harness: [SKILL.md](../SKILL.md#universality-and-fan-out-any-harness).
+The agent runs the protocol above and pushes to the *same sync branch*. The existing PR re-runs validation; green → `auto-merge`. No special merge path — the agent is just another contributor whose edits must pass the gates..
 
 ## The invariant holds
 

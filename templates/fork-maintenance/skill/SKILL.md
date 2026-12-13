@@ -370,16 +370,6 @@ validation:                               # ← multi-project: declare YOUR chec
 - **Patch verifier** (`scripts/verify-patches.sh` → [`templates/verify-patches.sh`](templates/verify-patches.sh)): standalone signature grep, usable outside a full sync.
 - **Agentic escalation**: when a merge conflicts, the plugin emits a structured `fork.conflict.needs-resolution` event (Dapr pub/sub when a sidecar is present, else a `manifests/<fork>-needs-fix.json` file). `resolve-conflict.sh` consumes it: it recreates the conflict, invokes pi with this skill + the payload, and re-validates before deploying. See [references/conflict-resolution.md](references/conflict-resolution.md).
 
-## Fan-out shape (any harness)
-
-The skill's interface is the `needs-fix` payload + the gate scripts — harness-neutral. `resolve-conflict.sh` binds pi via harmostes as the *engine's* deployment, not the contract: a human, Claude Code, Codex or a pi subagent drive the same protocol. Parallel units and their return contracts (structured verdicts, never raw diffs):
-
-- one child per conflicted file → `{file, class: mechanical | semantic | signature-lost}`
-- one child per enumerated resolution, in its own worktree → gate verdict + signature counts
-- one child per group member (the engine already isolates members)
-
-Children never push. The parent synthesizes the verdicts and pushes the sync branch **once**; the gates re-run on it are the proof (gate 6).
-
 ## Automation model
 
 Sync is **automatic and regular**: a Flux `GitRepository` polls each upstream (event-driven artifact update); a `*/30 * * * *` CronJob is the executor; an `Alert` can trigger an immediate sync on upstream change. Scripts + definitions are delivered as **ConfigMaps** (`configMapGenerator` in `kustomization.yaml`) — Flux reconciles them on push, no image rebuild or git clone of the GitOps repo inside the job. The GitHub PAT comes from Bitwarden via `ExternalSecrets`.
