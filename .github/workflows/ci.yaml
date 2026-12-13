@@ -347,7 +347,7 @@ jobs:
   wl-conformance:
     runs-on: ubuntu-latest
     env:
-      CONFORMANCE_TAG: "v1.10.0"
+      CONFORMANCE_TAG: "v1.12.13" # the fleet's chart — conformance validates against the CRDs the fleet actually runs
     steps:
       - uses: actions/checkout@v4
       - name: checkout the kernel at the pinned tag
@@ -371,7 +371,7 @@ jobs:
   wl-drift:
     runs-on: ubuntu-latest
     env:
-      KERNEL_TAG: "v1.9.2"
+      KERNEL_TAG: "v1.12.13"
     defaults:
       run:
         working-directory: templates/wiki-lint
@@ -394,24 +394,19 @@ jobs:
               echo "::error::DRIFT: $mine differs from $theirs — sync the vendored copy (or bump KERNEL_TAG after a kernel release)"; fail=1
             fi
           done
-          # the task text matches the chart's shipped copy
-          python3 - "$GITHUB_WORKSPACE" <<'PY' || fail=1
-          import sys, re
-          ws = sys.argv[1]
-          values = open(f"{ws}/kernel/chart/values.yaml").read()
-          m = re.search(r"  arch-sync\.txt: \|\n((?:(?!^  [a-zA-Z_][a-zA-Z0-9_.-]*: |^[a-zA-Z])[^\n]*\n)*)", values, re.M)
-          assert m, "chart task text (arch-sync.txt) not found"
-          chart_text = "\n".join(l[4:] if l.startswith("    ") else l for l in m.group(1).split("\n")).strip()
-          repo_text = open(f"{ws}/templates/wiki-lint/tasks/arch-sync.txt").read().strip()
-          sys.exit(0 if chart_text == repo_text else 1)
-          PY
-          [ "$fail" = 0 ] && echo "drift guards: all vendored content matches the kernel ✓" || exit 1
+          # (phase 4, #792: the chart no longer ships the task text — the
+          # byte-guard vs the chart retired here the same way pr-review
+          # retired its own; arch-sync.txt's home is this template dir and
+          # its history is the repo's own. The pin-bump train of 2026-12-14
+          # removed the leg — at any post-1.9.4 tag the chart-text assert
+          # could only fail.)
+          [ "$fail" = 0 ] && echo "drift guards: all vendored plugins match the kernel ✓" || exit 1
 
   # ── noop ────────────────────────────────────────────────────────────
   np-conformance:
     runs-on: ubuntu-latest
     env:
-      CONFORMANCE_TAG: "v1.10.0"
+      CONFORMANCE_TAG: "v1.12.13"
     steps:
       - uses: actions/checkout@v4
       - name: checkout the kernel at the pinned tag
@@ -435,7 +430,7 @@ jobs:
   np-drift:
     runs-on: ubuntu-latest
     env:
-      KERNEL_TAG: "v1.9.2"
+      KERNEL_TAG: "v1.12.13"
     defaults:
       run:
         working-directory: templates/noop
