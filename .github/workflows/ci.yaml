@@ -242,7 +242,7 @@ jobs:
           set -euo pipefail
           fail=0
           for pair in "plugins/pr-review.sh:plugins/pr-review/pr-review.sh" "plugins/workspace.sh:plugins/workspace/workspace.sh" "plugins/git-host.sh:plugins/lib/git-host.sh"; do
-            mine="${pair%%:*}"; theirs="kernel/${pair##*:}"
+            mine="${pair%%:*}"; theirs="$GITHUB_WORKSPACE/kernel/${pair##*:}"
             if ! diff -q "$mine" "$theirs" >/dev/null 2>&1; then
               echo "::error::DRIFT: $mine differs from $theirs — sync the vendored copy (or bump KERNEL_TAG after a kernel release)"; fail=1
             fi
@@ -290,7 +290,7 @@ jobs:
           GH_TOKEN: ${{ secrets.HARMOSTES_GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          REV="$(git -C kernel rev-parse HEAD:.agents)"
+          REV="$(git -C "$GITHUB_WORKSPACE/kernel" rev-parse HEAD:.agents)"
           gh api "repos/tibrezus/agents/tarball/$REV" > /tmp/agents.tar.gz
           mkdir -p "$GITHUB_WORKSPACE/agents"
           tar -xzf /tmp/agents.tar.gz -C "$GITHUB_WORKSPACE/agents" --strip-components=1
@@ -389,7 +389,7 @@ jobs:
           fail=0
           # vendored plugin copies (rig-emit is a directory — diff recursive)
           for pair in "plugins/rig-emit:plugins/rig-emit" "plugins/wiki-lint.sh:plugins/wiki-lint/wiki-lint.sh" "plugins/git-push.sh:plugins/git-push/git-push.sh"; do
-            mine="${pair%%:*}"; theirs="kernel/${pair##*:}"
+            mine="${pair%%:*}"; theirs="$GITHUB_WORKSPACE/kernel/${pair##*:}"
             if ! diff -rq "$mine" "$theirs" >/dev/null 2>&1; then
               echo "::error::DRIFT: $mine differs from $theirs — sync the vendored copy (or bump KERNEL_TAG after a kernel release)"; fail=1
             fi
@@ -453,7 +453,7 @@ jobs:
           fail=0
           # vendored plugin copies (rig-emit is a directory — diff recursive)
           for pair in "plugins/rig-emit:plugins/rig-emit" "plugins/git-push.sh:plugins/git-push/git-push.sh" "plugins/noop.sh:plugins/noop/noop.sh"; do
-            mine="${pair%%:*}"; theirs="kernel/${pair##*:}"
+            mine="${pair%%:*}"; theirs="$GITHUB_WORKSPACE/kernel/${pair##*:}"
             if ! diff -rq "$mine" "$theirs" >/dev/null 2>&1; then
               echo "::error::DRIFT: $mine differs from $theirs — sync the vendored copy (or bump KERNEL_TAG after a kernel release)"; fail=1
             fi
