@@ -16,7 +16,7 @@ The process is **universal** along two axes:
 
 Sync uses the **merge model** — the plugin merges the upstream release branch into the fork's release branch (see [Sync model](#sync-model-merge--an-llm-maintainer) below). Conflicts are therefore **localized 3-way regions** (base / ours / theirs), resolved **automatically** when mechanical and via an **LLM-driven agentic protocol** when semantic (upstream changed an API our patch depends on). Either way the resolution lands in the PR for review — never directly on the release branch.
 
-**This skill has two live homes, and prose must not fork between them.** *This repo's* `skill/` is the engine payload: kustomization.yaml generates the `fork-maintenance-skill` / `resolver-skill` ConfigMaps from it, so it is what the cluster's conflict-resolver pod reads. The *agents repo* (`tibrezus/agents`, `skills/fork-maintenance/`) is what coding harnesses load, and it owns the maintenance procedure contract (the dev-workflow gate chain, the fork definition vocabulary). Scripts are guarded against drift by `check-drift.sh` (this repo's CI, `skill-drift` job); **prose is not guarded** — the two `SKILL.md` copies drift silently, so a rule change belongs in both in the same terms, or in one with a pointer from the other. The GitOps repo path (`platform/harmostes/fork-maintenance/skill/`) retired with the ADR-0011 move to this repo — do not cite it.
+**This skill has two live homes, and prose must not fork between them.** *This repo's* `skill/` is the engine payload: kustomization.yaml generates the `fork-maintenance-skill` / `resolver-skill` ConfigMaps from it, so it is what the cluster's conflict-resolver pod reads. The *agents repo* (`tibrezus/agents`, `skills/fork-maintenance/`) is what coding harnesses load, and it owns the maintenance procedure contract (the dev-workflow gate chain, the fork definition vocabulary). Scripts are guarded against drift by `check-drift.sh` (this repo's CI, `skill-drift` job); **prose is not guarded** — the two `SKILL.md` copies drift silently, so a rule change belongs in both in the same terms, or in one with a pointer from the other. Structure (which depth lives in which reference file) follows the agents copy, densified to ~100-line `SKILL.md` + `references/` (tibrezus/agents#158); this copy leads on engine-payload vocabulary. The GitOps repo path (`platform/harmostes/fork-maintenance/skill/`) retired with the ADR-0011 move to this repo — do not cite it.
 
 ## The two-branch topology (load this into your head first)
 
@@ -36,7 +36,11 @@ There is no third branch. You never commit to the release branch directly.
 Fork maintenance is a **mapping table**: rows map `theirs → ours`
 (e.g. `v16.0/forgejo → rezus/forgejo-16`). The invariant per row:
 `ours ⊇ theirs`. Sync restores it; release derives identities across it
-(theirs = identity, ours = ordinal; stable tags cut deliberately).
+(theirs = identity, ours = ordinal; stable tags cut deliberately). **Upstream is
+the contract; the fork bends**: every divergence is declared data (`patches`,
+`additive_paths`, `deletions`) — an undeclared difference is drift — and when
+upstream changes a shape our patch touches, the patch ports to the new shape
+or is retired; upstream's shape is never forked.
 Operations are ROW operations: add (major upgrade = new row + one merge
 of the old ours + green proof), edit, delete. The registry defs in
 `forks/` state the table; transports execute it. A row may declare its
@@ -216,10 +220,10 @@ MAINT_DIR=/workspace ZAI_API_KEY=… /workspace/scripts/resolve-conflict.sh forg
 # exit 0 = resolved + deployed (merged); 1 = escalated (PR left labelled)
 ```
 
-It recreates the conflict deterministically (re-merge upstream), invokes the
-pi.dev harness with **this skill** + the `needs-fix` payload, then re-runs the
-non-negotiable gates — marker scan, `validate-fork.sh`, patch signatures — as
-**proof** (an agent's "I resolved it" is a claim; green gates are proof). On
+It recreates the conflict deterministically (re-merge upstream), drives
+**this skill** with the `needs-fix` payload (the engine binds pi via
+harmostes — `--skill --model --tools`; the protocol itself is harness-neutral),
+then re-runs the gates as **proof** ([gate 6](references/safeguards.md)). On
 green it pushes the sync branch and auto-merges (+ auto-releases if opted in) so
 the fork deploys. On failure it pushes the partial work and leaves the PR
 labelled `needs-conflict-resolution` for a human — the release branch is never
@@ -246,7 +250,7 @@ backport only advances the branch; the next sync's auto-release (or a manual
 `v*-rezus.N` tag) builds the image.
 
 On cherry-pick conflict (exit 2) it pushes the partial branch and writes
-`manifests/<fork>-needs-fix.json` — the pi agent then resolves the 3-way
+`manifests/<fork>-needs-fix.json` — an agent (any harness) then resolves the 3-way
 regions per [references/conflict-resolution.md](references/conflict-resolution.md),
 rewords to `RZ/bp:`, re-runs the gates, and pushes (gate-as-proof, same as a
 sync conflict).
@@ -260,7 +264,7 @@ replace peer review**:
 | Human touchpoint | Here |
 |------------------|------|
 | Merge upstream regularly | Event-driven sync: mirror-branch push webhook → `sync-fork.sh` (no human) |
-| Resolve merge conflicts | `resolve-conflict.sh`: pi agent + skill + gate-feedback loop (no human) |
+| Resolve merge conflicts | `resolve-conflict.sh`: agent (any harness) + skill + gate-feedback loop (no human) |
 | Backports of critical fixes | `backport.sh` (deterministic; agent on conflict) |
 | Start the next major's release line | **Major-version transition runbook** (agent, below) |
 
@@ -365,6 +369,16 @@ validation:                               # ← multi-project: declare YOUR chec
 - **Per-fork result files**: validation output goes to `/tmp/fork-validation-<name>.md`, never a shared path. One CronJob pod runs many forks — they must not read each other's results.
 - **Patch verifier** (`scripts/verify-patches.sh` → [`templates/verify-patches.sh`](templates/verify-patches.sh)): standalone signature grep, usable outside a full sync.
 - **Agentic escalation**: when a merge conflicts, the plugin emits a structured `fork.conflict.needs-resolution` event (Dapr pub/sub when a sidecar is present, else a `manifests/<fork>-needs-fix.json` file). `resolve-conflict.sh` consumes it: it recreates the conflict, invokes pi with this skill + the payload, and re-validates before deploying. See [references/conflict-resolution.md](references/conflict-resolution.md).
+
+## Fan-out shape (any harness)
+
+The skill's interface is the `needs-fix` payload + the gate scripts — harness-neutral. `resolve-conflict.sh` binds pi via harmostes as the *engine's* deployment, not the contract: a human, Claude Code, Codex or a pi subagent drive the same protocol. Parallel units and their return contracts (structured verdicts, never raw diffs):
+
+- one child per conflicted file → `{file, class: mechanical | semantic | signature-lost}`
+- one child per enumerated resolution, in its own worktree → gate verdict + signature counts
+- one child per group member (the engine already isolates members)
+
+Children never push. The parent synthesizes the verdicts and pushes the sync branch **once**; the gates re-run on it are the proof (gate 6).
 
 ## Automation model
 
