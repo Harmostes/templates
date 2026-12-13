@@ -2,7 +2,7 @@
 
 The harmostes workflow templates — **one repo, one directory each**. Until
 2026-12-14 these lived as four standalone repos (`harmostes-template-*`);
-the redundant prefix died with the consolidation (#1073).
+the redundant prefix died with the consolidation (#1073). Delivery: Flux + four landing webhooks — verified live 2026-12-13.
 
 | Directory        | What it delivers                                                                     |
 |------------------|--------------------------------------------------------------------------------------|
