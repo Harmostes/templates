@@ -11,18 +11,11 @@ kind: WorkflowTemplate
 metadata:
   name: pr-review
 spec:
-  source:
-    forge: github
-    repo: Harmostes/templates
-    path: templates/pr-review/template.yaml
-    branch: main
-    secretRef:
-      name: harmostes-template-webhook
-      key: secret
   agent:
     gate:
       plugin:
         name: pr-review
+    maxFixes: 3
     # ── Decision fields, three-tier end state ────────────────────────
     # model: EMPTY BY DESIGN — the environment's AgentProfile decides the
     # model (profile windows → template fallback, phase 1a); dev and prod
@@ -43,15 +36,13 @@ spec:
       configMap: pr-review-tasks
       key: pr-review.txt
       name: pr-review
+    thinking: high
+    timeout: 3600
+    toolBudget: 0
     tools:
       - read
       - bash
       - grep
-    model: ""
-    thinking: high
-    timeout: 3600
-    toolBudget: 0
-    maxFixes: 3
   deploy:
     plugin:
       # #749 Phase 3: post-review.sh is DELETED. The reviewer posts with
@@ -61,7 +52,7 @@ spec:
       # verdict — convergeConsume). The deploy node is structural
       # (fixed-shape prepare→agent→deploy), so it runs noop.
       name: noop
-  description: PR review (fetch PR → agent → pr-review → consumed by the sweep)
+  description: PR review — propose-path live proof (fetch PR → agent → pr-review → consumed by the sweep)
   prepare:
     plugin:
       name: workspace
@@ -74,6 +65,9 @@ spec:
       # wall.
       timeout: 5m
   reviewReady:
+    dispatchTimeout: 135m
+    horizon: 6h
+    label: needs-review
     # #695 r1: the template must declare the wall its own budget assumes —
     # runBound absent falls back to OneShotRunBound (30m), against which a
     # 200-call cap can never bind and the nudge (100) never fires. The
@@ -81,9 +75,6 @@ spec:
     # makes the chart render self-consistent. dispatchTimeout >= runBound
     # + MinDispatchMargin.
     runBound: 120m
-    dispatchTimeout: 135m
-    horizon: 6h
-    label: needs-review
   scope:
     - default: needs-review
       description: only act when this label is present on a PR
@@ -102,3 +93,12 @@ spec:
   # a deployment with a different PVC overrides per instance (field-wise).
   sessions:
     pvc: harmostes-worker-sessions
+  source:
+    branch: main
+    forge: github
+    path: templates/pr-review/template.yaml
+    repo: Harmostes/templates
+    secretRef:
+      key: secret
+      name: harmostes-template-webhook
+
