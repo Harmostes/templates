@@ -1,0 +1,62 @@
+# The code-graph WorkflowTemplate — per-SHA structural graphs into the
+# Knowledge Store (KS-6, ADR-0028 §4). Graph-native shape: the template
+# ships its own node graph (WorkflowTemplateSpec.graph) instead of the
+# fixed prepare→agent→deploy pipeline — the deterministic chain clone →
+# snapshot; there is no LLM agent and no validation gate (the snapshot's
+# receipt contract IS the validation).
+#
+# Instance config (scope[]): repo (owner/name, the push-arming scope the
+# webhook handler enforces), branch (default main). The instance overlay
+# lands in the clone node's .config dialect (per-KEY, template fields
+# survive).
+apiVersion: harmostes.dev/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: code-graph
+spec:
+  source:
+    forge: github
+    repo: Harmostes/templates
+    path: templates/code-graph/template.yaml
+    branch: main
+    secretRef:
+      name: harmostes-template-webhook
+      key: secret
+  description: Per-SHA code graph (enola) into the Knowledge Store, push-armed
+  scope:
+    - name: repo
+      kind: string
+      label: Repository
+      description: owner/name of the watched repo (the push-arming scope; pushes of this repo import a graph at each SHA)
+    - name: branch
+      kind: string
+      label: Branch
+      description: the branch whose pushes arm imports
+      default: main
+  # The template's own plugin payload (three-tier 1c): clone.sh is
+  # ORIGINAL to this template (not a kernel built-in copy) — delivered as
+  # a static-name ConfigMap the dispatcher stamps into the attempt Job.
+  pluginsConfigMapRef: code-graph-plugins
+  graph:
+    nodes:
+      - id: clone
+        type: plugin
+        label: clone
+        timeout: 5m
+        config:
+          name: clone
+          configMap: code-graph-plugins
+          config:
+            repo: ""
+            branch: main
+      - id: snapshot
+        type: codegraph
+        label: enola snapshot
+        timeout: 12m
+        config:
+          repo: "{{ nodes.clone.outputs.repo }}"
+          dir: "{{ nodes.clone.outputs.dir }}"
+          out: "{{ nodes.clone.outputs.dir }}/../snapshot"
+    edges:
+      - from: clone
+        to: snapshot
