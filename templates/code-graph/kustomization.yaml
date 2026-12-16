@@ -1,0 +1,13 @@
+# What THIS repo delivers: the template CR + the clone plugin payload
+# (static-name ConfigMap — the CR's pluginsConfigMapRef references it by
+# name, so no content hashing).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - template.yaml
+configMapGenerator:
+  - name: code-graph-plugins
+    files:
+      - plugins/clone.sh
+    options:
+      disableNameSuffixHash: true

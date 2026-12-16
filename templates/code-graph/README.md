@@ -1,0 +1,60 @@
+# code-graph
+
+Per-SHA structural code graphs into the Knowledge Store (KS-6, ADR-0028 §4).
+
+**Shape** (graph-native — this template ships its own node graph):
+
+```
+clone (plugin: clone.sh)  →  snapshot (kernel node type: codegraph)
+```
+
+- **clone** clones the watched repo at its branch tip into the attempt
+  workspace and emits the identity (`repo`, `dir`, `revision`).
+- **snapshot** runs the worker image's vendored `enola` binary
+  (`enola --generate <dir> --out <dir>/../snapshot`), verifies the
+  snapshot against its receipt (format_version gate, facts-hash check),
+  and imports it into the Knowledge Scope
+  `codegraph-<repo-slug>-<sha12>`.
+
+Deterministic end to end: same tree, same graph, same scope — re-import
+is upsert, not append. No LLM agent, no validation gate: the snapshot's
+receipt contract IS the validation (an empty graph is a refusal, not a
+green node).
+
+## Instances
+
+Created in the UI (`/workflows/new`, template `code-graph`). Scope:
+
+| Param | Meaning |
+|---|---|
+| `repo` | `owner/name` of the watched repo — ALSO the push-arming scope |
+| `branch` | the branch whose pushes arm imports (default `main`) |
+
+## Arming
+
+Push-armed: the host delivers `push` events to
+`POST /webhook/<workflow-name>`; the webhook handler annotates the
+trigger revision and enforces the repo scope (`spec.config.repo` — a
+push of any OTHER repo is accepted-but-not-triggered). Identity is
+`code-graph|repo|SHA`: re-pushing the same SHA resolves the SAME attempt
+(idempotent), a new SHA supersedes the prior attempt. Register one host
+webhook per instance pointing at the workflow's webhook URL with the
+workflow's HMAC secret.
+
+Manual/schedule triggers also work (clone runs at the branch tip; the
+snapshot pins whatever SHA the tip resolves to).
+
+## Requirements
+
+- Worker pool with the knowledge PVC enabled (`worker.knowledge.enabled`
+  in the deployment values — KS-3).
+- Kernel ≥ the release carrying KS-6 (node type `codegraph`,
+  `WorkflowTemplateSpec.graph`, `WorkflowConfigRepo` push scope).
+
+## Cluster pass
+
+`enola` auto-detects a folder containing ≥2 git repositories and links
+them into ONE graph (client call ↔ server route). v1 indexes one repo
+per instance; the multi-repo cluster pass is a scope evolution (an
+`extraRepos[]` param cloned as siblings) — the importer already handles
+the `matched_routes` links such a snapshot carries.
