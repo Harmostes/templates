@@ -43,7 +43,7 @@ the copy match:
 | pr-review        | `v1.10.0` | `v1.9.4` (plugins + task-contract) |
 | wiki-lint        | `v1.10.0` | `v1.9.2` (plugins + chart task text) |
 | noop             | `v1.10.0` | `v1.9.2` (plugins) |
-| code-graph       | `v1.12.22` | — (no vendored kernel copies; `clone.sh` is template-original) |
+| code-graph       | `v1.12.23` | — (no vendored kernel copies; `clone.sh` is template-original) |
 
 The agents-repo references (`tibrezus/agents`) are deliberate: user
 configuration stays in the user's GitHub area; the private content arrives

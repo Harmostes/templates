@@ -433,7 +433,7 @@ jobs:
   cg-conformance:
     runs-on: ubuntu-latest
     env:
-      CONFORMANCE_TAG: "v1.12.22"
+      CONFORMANCE_TAG: "v1.12.23"
     steps:
       - uses: actions/checkout@v4
       - name: checkout the kernel at the pinned tag
