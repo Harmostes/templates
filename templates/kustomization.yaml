@@ -14,5 +14,4 @@ kind: Kustomization
 resources:
   - fork-maintenance
   - pr-review
-  - wiki-lint
   - noop

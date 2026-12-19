@@ -8,7 +8,6 @@ the redundant prefix died with the consolidation (#1073). Delivery: Flux + four 
 |------------------|--------------------------------------------------------------------------------------|
 | `fork-maintenance` | The template CR + the fork-conflict-resolver Deployment + the whole engine payload (scripts/checks/hooks/skill) as pool-mounted ConfigMaps + the litellm-provider pi extension |
 | `pr-review`        | The template CR + the task text (the agent's briefing) + vendored plugins (pr-review, workspace, git-host) + the task-text ↔ kernel contract suite |
-| `wiki-lint`        | The template CR + the arch-sync task text + vendored plugins (rig-emit, wiki-lint, git-push) |
 | `noop`             | The template CR only — the deterministic-only pipeline                              |
 
 ## Delivery
@@ -41,7 +40,7 @@ the copy match:
 |------------------|-------------|----------------|
 | fork-maintenance | `v1.11.13` (`-allow-workloads`) | `v1.11.13` (extension copy) |
 | pr-review        | `v1.10.0` | `v1.9.4` (plugins + task-contract) |
-| wiki-lint        | `v1.10.0` | `v1.9.2` (plugins + chart task text) |
+| ~~wiki-lint~~ | — | RETIRED (#1076 item 9): the template WAS arch-sync end to end (rig-emit → arch-sync prose → wiki-lint gate → git-push); arch-sync retires with the rendered artifacts — architecture renders from the Knowledge Store in the UI, agents query per-SHA graphs via `graph_query`. Its wiki-maintenance successor arrives as phase 3 item 10 (`wiki-maintenance`). |
 | noop             | `v1.10.0` | `v1.9.2` (plugins) |
 | code-graph       | `v1.12.23` | — (no vendored kernel copies; `clone.sh` is template-original) |
 
