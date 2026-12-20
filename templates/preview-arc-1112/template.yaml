@@ -1,0 +1,21 @@
+apiVersion: harmostes.dev/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: preview-arc-1112
+spec:
+  agent:
+    gate:
+      plugin:
+        name: noop
+    model: ""
+    skill: ""
+    taskTemplate:
+      name: ""
+    timeout: 1800
+  deploy:
+    plugin:
+      name: noop
+  description: Preview arc
+  prepare:
+    plugin:
+      name: workspace
