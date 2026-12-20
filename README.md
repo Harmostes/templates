@@ -9,6 +9,8 @@ the redundant prefix died with the consolidation (#1073). Delivery: Flux + four 
 | `fork-maintenance` | The template CR + the fork-conflict-resolver Deployment + the whole engine payload (scripts/checks/hooks/skill) as pool-mounted ConfigMaps + the litellm-provider pi extension |
 | `pr-review`        | The template CR + the task text (the agent's briefing) + vendored plugins (pr-review, workspace, git-host) + the task-text ↔ kernel contract suite |
 | `noop`             | The template CR only — the deterministic-only pipeline                              |
+| `code-graph`       | The template CR + a clone plugin — per-SHA enola snapshots into the Knowledge Store (`clone` → `codegraph`) |
+| `wiki-maintenance` | The template CR + a clone plugin — wiki repo structural import + graph-grounded gate (`clone` → `wiki-import` → `store-validate`) |
 
 ## Delivery
 
@@ -30,7 +32,7 @@ declaration drives:
 
 ## CI
 
-One workflow, per-template jobs (`fm-*`, `prr-*`, `wl-*`, `np-*`), each
+One workflow, per-template jobs (`fm-*`, `prr-*`, `np-*`, `cg-*`, `wm-*`), each
 scoped to its directory (`working-directory` + conformance `-objects`).
 Kernel pins are **per-template state** — the drift guards compare vendored
 content against the pinned tag, so a pin bump must ride the sync that makes
@@ -43,6 +45,7 @@ the copy match:
 | ~~wiki-lint~~ | — | RETIRED (#1076 item 9): the template WAS arch-sync end to end (rig-emit → arch-sync prose → wiki-lint gate → git-push); arch-sync retires with the rendered artifacts — architecture renders from the Knowledge Store in the UI, agents query per-SHA graphs via `graph_query`. Its wiki-maintenance successor arrives as phase 3 item 10 (`wiki-maintenance`). |
 | noop             | `v1.10.0` | `v1.9.2` (plugins) |
 | code-graph       | `v1.12.23` | — (no vendored kernel copies; `clone.sh` is template-original) |
+| wiki-maintenance | `v1.12.27` | — (no vendored kernel copies; `clone.sh` is template-original) |
 
 The agents-repo references (`tibrezus/agents`) are deliberate: user
 configuration stays in the user's GitHub area; the private content arrives

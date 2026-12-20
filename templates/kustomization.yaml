@@ -1,5 +1,5 @@
 # THE MONOREPO ROOT DELIVERY (canvas-authoring slice 5a, Harmostes#1077):
-# ONE kustomization.yaml aggregating ALL FOUR template dirs, so the
+# ONE kustomization.yaml aggregating EVERY template dir, so the
 # deployment tier can deliver every template from a SINGLE Flux
 # Kustomization pointed at `path: templates` (the per-dir
 # kustomization.yamls remain the unit of build + CI per template — this
@@ -9,9 +9,15 @@
 # Nested dirs are built recursively by kustomize (each is a self-contained
 # base: its generators, static names, and content hashes run exactly as
 # when built standalone — verified doc-identical in the collapse MR).
+#
+# A new template dir MUST be added here: a directory present in the repo
+# but missing from this list is not delivered (code-graph sat undelivered
+# for that reason between KS-6 and KS item 10).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - fork-maintenance
   - pr-review
   - noop
+  - code-graph
+  - wiki-maintenance
