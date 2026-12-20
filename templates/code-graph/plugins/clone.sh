@@ -19,7 +19,11 @@
 set -eu
 
 WORKDIR="${HARMOSTES_WORKDIR:?HARMOSTES_WORKDIR required}"
-SPEC="${HARMOSTES_SPEC:-{}}"
+# Note: never write "${HARMOSTES_SPEC:-{}}" — the parameter expansion ends at
+# the first '}', so the value gets a stray trailing '}' appended and the JSON
+# parse fails ("Extra data: char 105"). Assign the empty default separately.
+SPEC="${HARMOSTES_SPEC:-}"
+[ -n "$SPEC" ] || SPEC='{}' 
 
 log() { echo "[clone] $*" >&2; }
 fail() { log "ERROR: $*"; echo "{\"changed\":false,\"status\":\"failed\",\"event\":{\"error\":$(printf '%s' "$*" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))')}}"; exit 1; }
