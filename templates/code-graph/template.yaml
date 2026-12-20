@@ -52,7 +52,10 @@ spec:
       - id: snapshot
         type: codegraph
         label: enola snapshot
-        timeout: 12m
+        # 25m: a real repo on the Knowledge PVC (JuiceFS) needs enola's full
+        # index plus the one-transaction store import; the first live runs
+        # hit a 12m bound mid-import and the Job wall is 30m (OneShotRunBound).
+        timeout: 25m
         config:
           repo: "{{ nodes.clone.outputs.repo }}"
           dir: "{{ nodes.clone.outputs.dir }}"
