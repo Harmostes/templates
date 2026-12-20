@@ -16,13 +16,10 @@ spec:
     repo: Harmostes/templates
     path: templates/pr-review/template.yaml
     branch: main
-    secretRef:
-      name: harmostes-template-webhook
-      key: secret
   agent:
     gate:
       plugin:
-        name: pr-review
+        name: noop
     # ── Decision fields, three-tier end state ────────────────────────
     # model: EMPTY BY DESIGN — the environment's AgentProfile decides the
     # model (profile windows → template fallback, phase 1a); dev and prod
@@ -35,23 +32,8 @@ spec:
     # Per-env divergence rides the field-wise INSTANCE merge (instance
     # wins — the day-one Templates-and-Instances rule) until AgentProfile
     # grows per-template overlays (ADR-0011 amendment's end surface).
-    skill: /skills/pr-review/SKILL.md
-    taskTemplate:
-      # THIS repo delivers the task text (tasks/pr-review.txt → ConfigMap
-      # pr-review-tasks from the root kustomization) — the chart's
-      # harmostes-tasks stops carrying it once a deployment flips here.
-      configMap: pr-review-tasks
-      key: pr-review.txt
-      name: pr-review
-    tools:
-      - read
-      - bash
-      - grep
     model: ""
-    thinking: high
-    timeout: 3600
-    toolBudget: 0
-    maxFixes: 3
+    timeout: 1800
   deploy:
     plugin:
       # #749 Phase 3: post-review.sh is DELETED. The reviewer posts with
@@ -61,7 +43,7 @@ spec:
       # verdict — convergeConsume). The deploy node is structural
       # (fixed-shape prepare→agent→deploy), so it runs noop.
       name: noop
-  description: PR review (fetch PR → agent → pr-review → consumed by the sweep)
+  description: PROPOSED PR review (seeded for the live conflict check)
   prepare:
     plugin:
       name: workspace
@@ -72,33 +54,5 @@ spec:
       # fails the node at 5m ("timed out after 5m0s"), the claim
       # releases, and the gate re-dispatches — minutes lost, not the
       # wall.
-      timeout: 5m
-  reviewReady:
-    # #695 r1: the template must declare the wall its own budget assumes —
-    # runBound absent falls back to OneShotRunBound (30m), against which a
-    # 200-call cap can never bind and the nudge (100) never fires. The
-    # fleet instances override identically (120m/135m); declaring it here
-    # makes the chart render self-consistent. dispatchTimeout >= runBound
-    # + MinDispatchMargin.
-    runBound: 120m
-    dispatchTimeout: 135m
-    horizon: 6h
-    label: needs-review
-  scope:
-    - default: needs-review
-      description: only act when this label is present on a PR
-      kind: string
-      label: Label trigger
-      name: label
-    - description: the scope the prepare plugin operates on (owner/repo)
-      kind: list
-      label: Repos
-      name: repos
-    - description: context repo some agents use for design evidence
-      kind: string
-      label: Wiki repo
-      name: wiki
   # Lineage store (the #509/#510 resume chain): the base names the claim;
   # a deployment with a different PVC overrides per instance (field-wise).
-  sessions:
-    pvc: harmostes-worker-sessions
