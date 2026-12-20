@@ -45,7 +45,7 @@ the copy match:
 | ~~wiki-lint~~ | — | RETIRED (#1076 item 9): the template WAS arch-sync end to end (rig-emit → arch-sync prose → wiki-lint gate → git-push); arch-sync retires with the rendered artifacts — architecture renders from the Knowledge Store in the UI, agents query per-SHA graphs via `graph_query`. Its wiki-maintenance successor arrives as phase 3 item 10 (`wiki-maintenance`). |
 | noop             | `v1.10.0` | `v1.9.2` (plugins) |
 | code-graph       | `v1.12.23` | — (no vendored kernel copies; `clone.sh` is template-original) |
-| wiki-maintenance | `v1.12.26` | — (no vendored kernel copies; `clone.sh` is template-original) |
+| wiki-maintenance | `v1.12.27` | — (no vendored kernel copies; `clone.sh` is template-original) |
 
 The agents-repo references (`tibrezus/agents`) are deliberate: user
 configuration stays in the user's GitHub area; the private content arrives

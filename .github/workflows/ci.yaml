@@ -401,7 +401,7 @@ jobs:
   wm-conformance:
     runs-on: ubuntu-latest
     env:
-      CONFORMANCE_TAG: "v1.12.26"
+      CONFORMANCE_TAG: "v1.12.27"
     steps:
       - uses: actions/checkout@v4
       - name: checkout the kernel at the pinned tag
