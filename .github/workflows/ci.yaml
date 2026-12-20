@@ -395,6 +395,33 @@ jobs:
         run: |
           ( cd kernel && go run ./tools/conformance -crds "$GITHUB_WORKSPACE/kernel/chart/crds" -objects "$GITHUB_WORKSPACE/templates/code-graph" )
 
+  # wiki-maintenance (KS item 10): conformance against the kernel release
+  # carrying the wiki-import + store-validate node types (a pre-item-10 CRD
+  # rejects the node types).
+  wm-conformance:
+    runs-on: ubuntu-latest
+    env:
+      CONFORMANCE_TAG: "v1.12.26"
+    steps:
+      - uses: actions/checkout@v4
+      - name: checkout the kernel at the pinned tag
+        uses: actions/checkout@v4
+        with:
+          repository: Harmostes/harmostes
+          ref: ${{ env.CONFORMANCE_TAG }}
+          path: kernel
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - name: install the envtest control plane
+        run: |
+          sudo mkdir -p /usr/local/kubebuilder/bin && sudo chown -R "$USER" /usr/local/kubebuilder
+          curl -sL --retry 5 --retry-all-errors "https://github.com/kubernetes-sigs/controller-tools/releases/download/envtest-v1.31.0/envtest-v1.31.0-linux-amd64.tar.gz" | tar -xz -C /tmp
+          mv /tmp/controller-tools/envtest/* /usr/local/kubebuilder/bin/
+      - name: CR conformance (the kernel-owned harness; scoped to THIS template's objects)
+        run: |
+          ( cd kernel && go run ./tools/conformance -crds "$GITHUB_WORKSPACE/kernel/chart/crds" -objects "$GITHUB_WORKSPACE/templates/wiki-maintenance" )
+
   np-drift:
     runs-on: ubuntu-latest
     env:

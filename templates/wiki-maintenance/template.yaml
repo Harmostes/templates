@@ -1,0 +1,76 @@
+# The wiki-maintenance WorkflowTemplate — the human wiki layer's machine
+# maintenance (KS item 10, ADR-0028 §3). Graph-native shape: the template
+# ships its own node graph. Deterministic end to end:
+#
+#   clone (plugin: clone.sh)  →  import (type: wiki-import)
+#                             →  validate (type: store-validate)
+#
+# The mirror is ONE-WAY (ADR-0028 §1/§7): the store never writes the wiki,
+# so there is no publish stage — derived views render from the store in
+# the UI, and the wiki's own CI keeps only formatting checks.
+#
+# Instance config (scope[]): repo (owner/name of the wiki repo — e.g.
+# Harmostes/harmostes.wiki; its slug names the Knowledge Scope and the
+# webhook handler enforces it as the push-arming scope), branch (default
+# main). The instance overlay lands in the clone node's .config dialect
+# (per-KEY, template fields survive).
+apiVersion: harmostes.dev/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: wiki-maintenance
+spec:
+  source:
+    forge: github
+    repo: Harmostes/templates
+    path: templates/wiki-maintenance/template.yaml
+    branch: main
+    secretRef:
+      name: harmostes-template-webhook
+      key: secret
+  description: Wiki repo → Knowledge Store — deterministic structural import + graph-grounded gate
+  scope:
+    - name: repo
+      kind: string
+      label: Wiki Repository
+      description: owner/name of the wiki repo (e.g. Harmostes/harmostes.wiki) — its slug names the Knowledge Scope; pushes of this repo arm maintenance
+    - name: branch
+      kind: string
+      label: Branch
+      description: the branch whose pushes arm maintenance
+      default: main
+  # The template's own plugin payload (three-tier 1c): clone.sh is ORIGINAL
+  # to this template — delivered as a static-name ConfigMap the dispatcher
+  # stamps into the attempt Job.
+  pluginsConfigMapRef: wiki-maintenance-plugins
+  graph:
+    nodes:
+      - id: clone
+        type: plugin
+        label: clone
+        timeout: 5m
+        config:
+          name: clone
+          configMap: wiki-maintenance-plugins
+          config:
+            repo: ""
+            branch: main
+      - id: import
+        type: wiki-import
+        label: wiki import
+        timeout: 5m
+        config:
+          repo: "{{ nodes.clone.outputs.repo }}"
+          dir: "{{ nodes.clone.outputs.dir }}"
+          revision: "{{ nodes.clone.outputs.revision }}"
+      - id: validate
+        type: store-validate
+        label: store validate
+        timeout: 5m
+        config:
+          repo: "{{ nodes.clone.outputs.repo }}"
+          dir: "{{ nodes.clone.outputs.dir }}"
+    edges:
+      - from: clone
+        to: import
+      - from: import
+        to: validate
