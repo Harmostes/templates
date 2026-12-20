@@ -56,7 +56,10 @@ spec:
         config:
           repo: "{{ nodes.clone.outputs.repo }}"
           dir: "{{ nodes.clone.outputs.dir }}"
-          out: "{{ nodes.clone.outputs.dir }}/../snapshot"
+          # NO out: enola refuses --out for a single-repository index
+          # (it names a cluster's directory); the node's default writes
+          # <dir>/.enola and the executor passes --out only for a
+          # non-default target (cluster mode).
     edges:
       - from: clone
         to: snapshot
