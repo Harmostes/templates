@@ -11,9 +11,10 @@ clone (plugin: clone.sh)  →  snapshot (kernel node type: codegraph)
 - **clone** clones the watched repo at its branch tip into the attempt
   workspace and emits the identity (`repo`, `dir`, `revision`).
 - **snapshot** runs the worker image's vendored `enola` binary
-  (`enola --generate <dir> --out <dir>/../snapshot`), verifies the
-  snapshot against its receipt (format_version gate, facts-hash check),
-  and imports it into the Knowledge Scope
+  (`enola --generate <dir>` — the single-repo index writes `<dir>/.enola`;
+  `--out` is a cluster-mode flag and is only passed for a non-default
+  target), verifies the snapshot against its receipt (format_version
+  gate, facts-hash check), and imports it into the Knowledge Scope
   `codegraph-<repo-slug>-<sha12>`.
 
 Deterministic end to end: same tree, same graph, same scope — re-import
