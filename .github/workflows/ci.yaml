@@ -374,7 +374,7 @@ jobs:
   cg-conformance:
     runs-on: ubuntu-latest
     env:
-      CONFORMANCE_TAG: "v1.12.23"
+      CONFORMANCE_TAG: "v1.12.31"
     steps:
       - uses: actions/checkout@v4
       - name: checkout the kernel at the pinned tag
@@ -401,7 +401,7 @@ jobs:
   wm-conformance:
     runs-on: ubuntu-latest
     env:
-      CONFORMANCE_TAG: "v1.12.27"
+      CONFORMANCE_TAG: "v1.12.31"
     steps:
       - uses: actions/checkout@v4
       - name: checkout the kernel at the pinned tag
