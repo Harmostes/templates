@@ -62,10 +62,19 @@ printf '%s' "$HOST" | grep -Eq '^[A-Za-z0-9.-]+(:[0-9]+)?$' \
 REPO_DIR="$WORKDIR/repo"
 rm -rf "$REPO_DIR"
 
-# Clone URL: https anonymous works for public repos; the worker env carries
-# git credentials for private ones (git resolves via its own config).
-# HOST selects the forge (github.com by default; git.rezus.cloud for Forgejo).
+# Clone URL: HOST selects the forge (github.com by default; git.rezus.cloud
+# for Forgejo). The kernel image bakes the canonical host→(token chain,
+# authenticated URL) mapping at /usr/local/lib/harmostes/lib/git-host.sh —
+# source it when present so private Forgejo repos authenticate with the
+# fleet token (git.rezus.cloud rejects anonymous clones); public repos and
+# images without the lib keep the anonymous https URL.
 CLONE_URL="https://$HOST/$REPO.git"
+if [ -r /usr/local/lib/harmostes/lib/git-host.sh ]; then
+  . /usr/local/lib/harmostes/lib/git-host.sh
+  if _tok=$(host::token "$HOST" 2>/dev/null) && [ -n "$_tok" ]; then
+    CLONE_URL=$(host::clone_url "$HOST" "$REPO")
+  fi
+fi
 
 log "cloning $REPO@$HOST (branch=$BRANCH) → $REPO_DIR"
 if ! git clone --quiet --depth 50 --branch "$BRANCH" "$CLONE_URL" "$REPO_DIR" 2>&1 | tail -1; then
