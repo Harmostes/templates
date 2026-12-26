@@ -5,22 +5,27 @@ Per-SHA structural code graphs into the Knowledge Store (KS-6, ADR-0028 §4).
 **Shape** (graph-native — this template ships its own node graph):
 
 ```
-clone (plugin: clone.sh)  →  snapshot (kernel node type: codegraph)
+clone (plugin: clone.sh)  →  snapshot (kernel node type: codegraph)  →  validate (kernel node type: codegraph-validate)
 ```
 
 - **clone** clones the watched repo at its branch tip into the attempt
-  workspace and emits the identity (`repo`, `dir`, `revision`).
+  workspace and emits the identity (`repo`, `dir`, `revision`). `host`
+  selects the forge for the clone URL (`github.com` by default;
+  `git.rezus.cloud` for Forgejo repos).
 - **snapshot** runs the worker image's vendored `enola` binary
   (`enola --generate <dir>` — the single-repo index writes `<dir>/.enola`;
   `--out` is a cluster-mode flag and is only passed for a non-default
   target), verifies the snapshot against its receipt (format_version
   gate, facts-hash check), and imports it into the Knowledge Scope
   `codegraph-<repo-slug>-<sha12>`.
+- **validate** is the import gate (kernel `codegraph-validate`, `op=cycles`
+  over the imported scope): cyclic findings turn the node RED with the
+  findings as feedback; an acyclic graph passes.
 
 Deterministic end to end: same tree, same graph, same scope — re-import
-is upsert, not append. No LLM agent, no validation gate: the snapshot's
-receipt contract IS the validation (an empty graph is a refusal, not a
-green node).
+is upsert, not append. No LLM agent: the snapshot's receipt contract governs
+the import and `codegraph-validate` is the deterministic import gate (an
+empty graph is a refusal, not a green node).
 
 ## Instances
 
@@ -30,6 +35,7 @@ Created in the UI (`/workflows/new`, template `code-graph`). Scope:
 |---|---|
 | `repo` | `owner/name` of the watched repo — ALSO the push-arming scope |
 | `branch` | the branch whose pushes arm imports (default `main`) |
+| `host` | git host for the clone URL (default `github.com`; `git.rezus.cloud` for Forgejo) |
 
 ## Arming
 
