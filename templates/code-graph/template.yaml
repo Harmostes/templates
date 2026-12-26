@@ -2,8 +2,11 @@
 # Knowledge Store (KS-6, ADR-0028 §4). Graph-native shape: the template
 # ships its own node graph (WorkflowTemplateSpec.graph) instead of the
 # fixed prepare→agent→deploy pipeline — the deterministic chain clone →
-# snapshot; there is no LLM agent and no validation gate (the snapshot's
-# receipt contract IS the validation).
+# snapshot → validate; there is no LLM agent. The snapshot's receipt
+# contract governs the import; codegraph-validate is the import gate
+# (op=cycles over the imported scope — a cycle is a RED node with the
+# findings as feedback; kernel #1134 follow-up, node type shipped from the
+# kernel release after PR Harmostes/harmostes#1154).
 #
 # Instance config (scope[]): repo (owner/name, the push-arming scope the
 # webhook handler enforces), branch (default main). The instance overlay
@@ -63,6 +66,15 @@ spec:
           # (it names a cluster's directory); the node's default writes
           # <dir>/.enola and the executor passes --out only for a
           # non-default target (cluster mode).
+      - id: validate
+        type: codegraph-validate
+        label: cycles gate
+        timeout: 5m
+        config:
+          repo: "{{ nodes.clone.outputs.repo }}"
+          sha: "{{ nodes.snapshot.outputs.revision }}"
     edges:
       - from: clone
         to: snapshot
+      - from: snapshot
+        to: validate
