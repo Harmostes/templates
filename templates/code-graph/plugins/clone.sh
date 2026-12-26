@@ -41,13 +41,22 @@ spec = json.load(sys.stdin)
 cfg = spec.get("config") or {}
 print(cfg.get("branch") or spec.get("branch") or "main")
 ') || true
+HOST=$(printf '%s' "$SPEC" | python3 -c '
+import json, sys
+spec = json.load(sys.stdin)
+cfg = spec.get("config") or {}
+print(cfg.get("host") or spec.get("host") or "github.com")
+') || true
 
 [ -n "$REPO" ] || fail "no repo in node config (spec.config.repo empty) — the instance's scope[] must set it"
+[ -n "$HOST" ] || HOST=github.com
 
 # owner/name sanity (the webhook repo-scope check enforces the same shape
 # on push events; this guards manual/schedule triggers too).
 printf '%s' "$REPO" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' \
   || fail "repo \"$REPO\" is not owner/name"
+printf '%s' "$HOST" | grep -Eq '^[A-Za-z0-9.-]+(:[0-9]+)?$' \
+  || fail "host \"$HOST\" is not a bare git host (owner/name only in repo)"
 
 # ── Clone at the branch tip ────────────────────────────────────────────────
 REPO_DIR="$WORKDIR/repo"
@@ -55,11 +64,12 @@ rm -rf "$REPO_DIR"
 
 # Clone URL: https anonymous works for public repos; the worker env carries
 # git credentials for private ones (git resolves via its own config).
-CLONE_URL="https://github.com/$REPO.git"
+# HOST selects the forge (github.com by default; git.rezus.cloud for Forgejo).
+CLONE_URL="https://$HOST/$REPO.git"
 
-log "cloning $REPO (branch=$BRANCH) → $REPO_DIR"
+log "cloning $REPO@$HOST (branch=$BRANCH) → $REPO_DIR"
 if ! git clone --quiet --depth 50 --branch "$BRANCH" "$CLONE_URL" "$REPO_DIR" 2>&1 | tail -1; then
-  fail "clone of $REPO@$BRANCH failed (private repo without worker git credentials? branch missing?)"
+  fail "clone of $REPO@$HOST@$BRANCH failed (private repo without worker git credentials? branch missing?)"
 fi
 
 REVISION=$(git -C "$REPO_DIR" rev-parse HEAD) || fail "rev-parse on fresh clone failed"
@@ -69,4 +79,4 @@ log "cloned at $SHORT"
 # The snapshot node indexes this dir and refuses to reuse a stale graph.
 rm -rf "$REPO_DIR/../snapshot"
 
-echo "{\"changed\":true,\"status\":\"succeeded\",\"event\":{\"repo\":\"$REPO\",\"branch\":\"$BRANCH\",\"dir\":\"$REPO_DIR\",\"revision\":\"$REVISION\",\"short\":\"$SHORT\"}}"
+echo "{\"changed\":true,\"status\":\"succeeded\",\"event\":{\"repo\":\"$REPO\",\"branch\":\"$BRANCH\",\"host\":\"$HOST\",\"dir\":\"$REPO_DIR\",\"revision\":\"$REVISION\",\"short\":\"$SHORT\"}}"

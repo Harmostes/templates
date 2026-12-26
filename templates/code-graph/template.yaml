@@ -9,9 +9,10 @@
 # kernel release after PR Harmostes/harmostes#1154).
 #
 # Instance config (scope[]): repo (owner/name, the push-arming scope the
-# webhook handler enforces), branch (default main). The instance overlay
-# lands in the clone node's .config dialect (per-KEY, template fields
-# survive).
+# webhook handler enforces), branch (default main), host (git host for the
+# clone URL, default github.com — git.rezus.cloud for Forgejo repos). The
+# instance overlay lands in the clone node's .config dialect (per-KEY,
+# template fields survive).
 apiVersion: harmostes.dev/v1alpha1
 kind: WorkflowTemplate
 metadata:
@@ -36,6 +37,11 @@ spec:
       label: Branch
       description: the branch whose pushes arm imports
       default: main
+    - name: host
+      kind: string
+      label: Git host
+      description: git host for the clone URL (github.com or git.rezus.cloud)
+      default: github.com
   # The template's own plugin payload (three-tier 1c): clone.sh is
   # ORIGINAL to this template (not a kernel built-in copy) — delivered as
   # a static-name ConfigMap the dispatcher stamps into the attempt Job.
@@ -52,6 +58,7 @@ spec:
           config:
             repo: ""
             branch: main
+            host: github.com
       - id: snapshot
         type: codegraph
         label: enola snapshot
