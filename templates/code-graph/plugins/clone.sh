@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # code-graph/clone (KS-6, ADR-0028 §4): clone the watched repo at the tip of
 # its branch into the attempt workspace, and emit the identity the snapshot
 # node imports under.
