@@ -125,6 +125,21 @@ else
   fail "refusal did not list the offending file"
 fi
 
+# ── Case 1b: literal marker-LIKE prompt template (Search/Replace block, not
+#    a git conflict marker) must NOT be refused — zed ships one in its edit
+#    prompt template (`<<<<<<< SEARCH ...` / `>>>>>>> REPLACE`). ─────────────
+echo "# case 1b: literal SEARCH/REPLACE template — allowed (not a git conflict)"
+read -r UP1B FORK1B <<< "$(build_fixture prompttmpl $'<<<<<<< SEARCH line=1\nold\n=======\nnew\n>>>>>>> REPLACE')"
+FM1B=$(stage_engine prompttmpl "$UP1B" "$FORK1B" "exit 0")
+HEAD_BEFORE1B=$(fork_head "$FORK1B")
+run_engine "$FM1B" prompttmpl
+if [ "$RC" -eq 0 ]; then ok "SEARCH/REPLACE template allowed (rc=0)"; else fail "SEARCH/REPLACE template was refused (rc=$RC)"; echo "$OUT" | tail -8; fi
+if [ "$(fork_head "$FORK1B")" != "$HEAD_BEFORE1B" ]; then
+  ok "prompt-template commit pushed"
+else
+  fail "prompt-template commit was not pushed"
+fi
+
 # ── Case 2: genuinely clean merge still flows (no false positive) ──────────
 echo "# case 2: clean merge without markers — validate, push, cut report"
 read -r UP2 FORK2 <<< "$(build_fixture clean "a normal upstream change")"

@@ -149,7 +149,7 @@ mapping_conclude_push() {
   # gates class sync mode guards at its final assertion. The delegate
   # cannot be trusted to scan: it is repo-local and may only build.
   local marker_files
-  marker_files=$(git grep -l -E '^(<<<<<<<|>>>>>>>|=======) ' -- . 2>/dev/null || true)
+  marker_files=$(git grep -l -E '^<<<<<<< HEAD($|[[:space:]])' -- . 2>/dev/null || true)
   if [ -n "$marker_files" ]; then
     echo "ERROR: conflict markers present after a clean merge of $label; nothing pushed" >&2
     echo "$marker_files" | sed 's/^/  - /' >&2

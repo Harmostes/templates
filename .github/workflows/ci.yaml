@@ -45,6 +45,7 @@ jobs:
           bash scripts/tests/fork-alert.test.sh
           bash scripts/tests/payload-parity.test.sh
           bash scripts/tests/release-refs.test.sh
+          bash scripts/tests/divergence-baseline.test.sh
       - name: group-def schema gate (validator accepts the shape, rejects the broken ones)
         run: |
           set -euo pipefail

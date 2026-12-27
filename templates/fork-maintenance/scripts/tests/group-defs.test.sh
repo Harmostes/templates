@@ -167,6 +167,14 @@ else
   fail "cilium synthesized def wrong (no def-cilium.yaml handed to the member)"
 fi
 
+echo "── validate-fork honors synthesized HARMOSTES_FORK_DEF"
+mkdir -p "$WORK/empty-work"
+if HARMOSTES_FORK_DEF="$WORK/def-cilium.yaml" bash "$MAINT/checks/validate-fork.sh" cilium "$WORK/empty-work" >/dev/null 2>&1; then
+  ok "synthesized member validates (no 'fork definition not found')"
+else
+  fail "validate-fork ignored HARMOSTES_FORK_DEF for a synthesized member"
+fi
+
 echo "── skip-loud for an unmapped, undef'd member"
 cat > "$MAINT/forks/rezusforks2.yaml" <<'EOF'
 name: rezusforks2

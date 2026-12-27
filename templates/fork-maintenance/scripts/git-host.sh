@@ -200,7 +200,13 @@ host_pr_create() {
                    --json number,url 2>/dev/null | jq -r '.[0] // empty | "\(.number) \(.url)"' 2>/dev/null || true)
       if [ -n "$existing" ]; then
         num="${existing%% *}"; url="${existing#* }"
-        [ -n "$label" ] && gh pr edit "$num" --repo "$FORK_URL" --add-label "$label" >/dev/null 2>&1 || true
+        if [ -n "$label" ]; then
+          for stale in auto-merge needs-conflict-resolution needs-fix; do
+            [ "$stale" = "$label" ] && continue
+            gh pr edit "$num" --repo "$FORK_URL" --remove-label "$stale" >/dev/null 2>&1 || true
+          done
+          gh pr edit "$num" --repo "$FORK_URL" --add-label "$label" >/dev/null 2>&1 || true
+        fi
         echo "$url"
         return 0
       fi

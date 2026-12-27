@@ -18,7 +18,7 @@ ry() { yq -r "$1" "$DEF"; }
 cd "$WD"
 
 # Gate 1 — no conflict markers (the real "conflicts resolved" signal).
-MARKERS=$(git grep -l -E '^(<<<<<<<|>>>>>>>|=======) ' -- . 2>/dev/null || true)
+MARKERS=$(git grep -l -E '^<<<<<<< HEAD($|[[:space:]])' -- . 2>/dev/null || true)
 if [ -n "$MARKERS" ]; then
   echo "FAIL gate 1 (conflict markers remain):"; echo "$MARKERS" | sed 's/^/  - /'
   exit 1
