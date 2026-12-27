@@ -81,18 +81,27 @@ case "$cmd" in
     mapfile -t DECLARED < <(sed 's#[[:space:]]*/$##' "$additive_file" 2>/dev/null | grep -vE '^[[:space:]]*(#|$)' || true)
 
     # ── auto added roots (supplement — undeclared divergences) ──
-    mapfile -t ADDED_FILES < <(git diff --no-renames --name-status --diff-filter=A "$upstream" "$fork" | cut -f2)
+    # Relative to the MERGE BASE, never upstream's current tip: a fork that
+    # is far behind (zed ~2.9k commits) has files upstream later deleted or
+    # renamed; diffing against upstream HEAD classified those ancient fork
+    # copies as "fork-added" and reapply restored them — undoing upstream
+    # deletions and poisoning the merge with stale files. Fork-added means
+    # "the fork added it since the divergence point".
+    AUTO_BASE=$(git merge-base "$upstream" "$fork" 2>/dev/null || true)
+    [ -n "$AUTO_BASE" ] || die "auto-divergence baseline: no merge-base between $upstream and $fork"
+    mapfile -t ADDED_FILES < <(git diff --no-renames --name-status --diff-filter=A "$AUTO_BASE" "$fork" | cut -f2)
     nfc=${#ADDED_FILES[@]}
-    tmp_updirs=$(mktemp); git ls-tree -r -d --name-only "$upstream" | sort -u > "$tmp_updirs"
+    tmp_updirs=$(mktemp); git ls-tree -r -d --name-only "$AUTO_BASE" | sort -u > "$tmp_updirs"
     in_upstream(){ grep -qxF "$1" "$tmp_updirs"; }
     declare -A rootset=()
     if [ "$nfc" -gt 0 ]; then
       for f in "${ADDED_FILES[@]}"; do
         d=$(dirname "$f"); root=""
-        while true; do
+        # Walk up only through REAL directories (never root itself): a file
+        # added at repo root has d="." and no dir root — its root is the file.
+        while [ "$d" != "." ] && [ "$d" != "/" ]; do
           if in_upstream "$d"; then break; fi
           root="$d"
-          [ "$d" = "." ] && break
           nd=$(dirname "$d"); [ "$nd" = "$d" ] && break; d="$nd"
         done
         [ -z "$root" ] && root="$f"

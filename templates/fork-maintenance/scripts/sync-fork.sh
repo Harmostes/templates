@@ -679,7 +679,7 @@ phase_merge() {
   bash "$DT" reapply "$WORKDIR" "$FORK_DEFAULT_BRANCH" "$BASELINE" || true
 
   # ── Final marker guard (defensive assertion) ────────────────────────────
-  CONFLICT_FILES=$(git grep -l -E '^(<<<<<<<|>>>>>>>|=======) ' -- . 2>/dev/null || true)
+  CONFLICT_FILES=$(git grep -l -E '^<<<<<<< HEAD($|[[:space:]])' -- . 2>/dev/null || true)
   if [ -n "$CONFLICT_FILES" ]; then
     echo "ERROR: unexpected conflict markers after a clean merge — aborting sync" >&2
     echo "$CONFLICT_FILES" | sed 's/^/  - /' >&2

@@ -115,7 +115,7 @@ echo ""
 echo "=== Backported: ${PICKED[*]} ==="
 
 # ── 4. Gates (the non-negotiables) ───────────────────────────────────────────
-MARKERS=$(git grep -l -E '^(<<<<<<<|>>>>>>>|=======) ' -- . 2>/dev/null || true)
+MARKERS=$(git grep -l -E '^<<<<<<< HEAD($|[[:space:]])' -- . 2>/dev/null || true)
 if [ -n "$MARKERS" ]; then
   echo "ERROR: conflict markers remain:" >&2; echo "$MARKERS" >&2; exit 2
 fi

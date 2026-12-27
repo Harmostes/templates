@@ -41,7 +41,12 @@ WORKDIR="${2:?Usage: validate-fork.sh <fork-name> <workdir>}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MAINT_DIR="$(dirname "$SCRIPT_DIR")"
-DEF_FILE="$MAINT_DIR/forks/${FORK_NAME}.yaml"
+# Group-dispatched members without their own forks/<name>.yaml receive a
+# synthesized def via HARMOSTES_FORK_DEF (the temp file sync-fork.sh passed
+# to the child). Honor it here too — otherwise validation fails with
+# "fork definition not found: /workspace/forks/<member>.yaml" and every
+# synthesized sync PR gets labelled needs-fix.
+DEF_FILE="${HARMOSTES_FORK_DEF:-$MAINT_DIR/forks/${FORK_NAME}.yaml}"
 
 if [ ! -f "$DEF_FILE" ]; then
   echo "ERROR: fork definition not found: $DEF_FILE" >&2
