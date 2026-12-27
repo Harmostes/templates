@@ -17,7 +17,7 @@
 # session continuation + full tool-call observability + a tool allowlist.
 #
 # Usage: resolve-conflict.sh <fork-name>
-# Env:   ZAI_API_KEY|LLM_WIKI_ZAI_TOKEN, <host token>, RESOLVER_MODEL, SKILL_PATH,
+# Env:   ZAI_API_KEY|LLM_WIKI_ZAI_TOKEN, <host token>, HARMOSTES_AGENT_MODEL, SKILL_PATH,
 #        MAINT_DIR, HARMOSTES (default 'harmostes'), FORK_MAINTENANCE_WIKI,
 #        RESOLVER_FIX_RETRIES (default 3), RESOLVER_TIMEOUT (default 1800)
 # =============================================================================
@@ -27,7 +27,7 @@ FORK_NAME="${1:?Usage: resolve-conflict.sh <fork-name>}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MAINT_DIR="${MAINT_DIR:-$(dirname "$SCRIPT_DIR")}"
 DEF_FILE="$MAINT_DIR/forks/${FORK_NAME}.yaml"
-MODEL="${RESOLVER_MODEL:-zai/glm-5.2}"
+MODEL="${HARMOSTES_AGENT_MODEL:-}"
 SKILL_PATH="${SKILL_PATH:-$HOME/.agents/skills/fork-maintenance/SKILL.md}"
 WIKI_REPO="${FORK_MAINTENANCE_WIKI:-https://github.com/rezuscloud/llm-wiki}"
 HARMOSTES="${HARMOSTES:-harmostes}"
@@ -162,7 +162,8 @@ git remote add upstream "$UPSTREAM_URL"
 # UPSTREAM_BRANCH — same line.
 # Explicit ref fetch lands in FETCH_HEAD only; bind it to a local ref name so
 # every later git step ("origin/<ref>", "upstream/<ref>") resolves.
-git fetch --depth 100 "$MERGE_REMOTE" "$MERGE_REF" --tags
+git fetch --depth 100 "$MERGE_REMOTE" "$MERGE_REF"
+git fetch --quiet --tags --force "$MERGE_REMOTE" 2>/dev/null || true
 MERGE_TARGET="$MERGE_REMOTE/$MERGE_REF"
 if ! git rev-parse --verify --quiet "$MERGE_TARGET" >/dev/null; then
   git update-ref "refs/remotes/$MERGE_TARGET" FETCH_HEAD
@@ -226,6 +227,7 @@ fi
 # validate-fork.sh + signatures); on failure it feeds the error back to the SAME
 # session up to RESOLVER_FIX_RETRIES. Exit 0 = gate green; 1 = failed after N; 2 = pi error.
 if [ "$NEEDS_LLM" = "1" ]; then
+  [ -n "$MODEL" ] || { echo "ERROR: HARMOSTES_AGENT_MODEL not set — the generic agent settings ConfigMap (harmostes-agent-settings) is required" >&2; exit 1; }
   CONFLICT_FILES=$(git diff --name-only --diff-filter=U 2>/dev/null | grep -v '^$' || true)
   cat > "/tmp/resolve-${FORK_NAME}-task.txt" <<PROMPT
 You are resolving a git merge conflict.
@@ -280,7 +282,10 @@ PROMPT
     # The conflict branch is the resolver's stable thread (#637) and the
     # plugin force-updates it on each walk; a plain push is rejected. Lease
     # against the fetched remote state so the branch stays coherent.
-    git push --quiet --force-with-lease origin "$SYNC_BRANCH" 2>&1 || true   # push partial work for review
+    # The conflict branch is derived state owned by this script (#637):
+    # force-push HEAD (the local remote-tracking ref may be stale after the
+    # plugin's push, which rejected --force-with-lease as "stale info").
+    git push --quiet --force origin "HEAD:refs/heads/$SYNC_BRANCH" 2>&1 || true   # push partial work for review
     exit 1
   fi
 fi
@@ -291,7 +296,7 @@ fi
 git checkout --quiet "$SYNC_BRANCH" 2>/dev/null || true
 git add -A 2>/dev/null || true
 git diff --cached --quiet || git commit --no-edit --quiet 2>/dev/null || true
-git push --quiet --force-with-lease origin "$SYNC_BRANCH" 2>&1 || true
+git push --quiet --force origin "HEAD:refs/heads/$SYNC_BRANCH" 2>&1 || true
 
 echo ""
 echo "=== Conflicts resolved — opening PR + triggering merge ==="

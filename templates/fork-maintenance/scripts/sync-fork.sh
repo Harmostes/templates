@@ -59,6 +59,26 @@ MAINT_DIR="$(dirname "$SCRIPT_DIR")"
 # never be written where real defs live. Real defs always win over synthesis.
 DEF_FILE="${HARMOSTES_FORK_DEF:-$MAINT_DIR/forks/${FORK_NAME}.yaml}"
 
+# The worker image ships GOPATH=/go (root-owned) while Attempt Jobs run as
+# uid 10001; go regen/validation died with "mkdir /go/pkg: permission denied".
+# Point GOPATH/GOMODCACHE at a writable temp dir when the configured one is
+# not writable by this process (never inside the repo worktree).
+ensure_writable_gopath() {
+  local configured="${GOPATH:-}"
+  if [ -n "$configured" ] && [ -d "$configured" ] && [ -w "$configured" ]; then
+    return 0
+  fi
+  if [ -z "$configured" ]; then
+    export GOPATH="${HOME:-/tmp}/go"
+    return 0
+  fi
+  local g
+  g=$(mktemp -d "${TMPDIR:-/tmp}/harmostes-go.XXXXXX")
+  export GOPATH="$g"
+  export GOMODCACHE="$g/pkg/mod"
+  echo "=== GOPATH $configured is not writable — using temporary GOPATH $g ==="
+}
+
 if [ ! -f "$DEF_FILE" ]; then
   echo "ERROR: fork definition not found: $DEF_FILE" >&2
   exit 1
@@ -391,10 +411,11 @@ source "$SCRIPT_DIR/fork-alert.sh"
 # shallow clone lacks the tracking ref (same-day re-runs legitimately recreate
 # the branch; it is derived state owned by this script).
 push_sync_branch() {
-  if git rev-parse -q --verify "origin/$SYNC_BRANCH" >/dev/null 2>&1; then
-    git push --force-with-lease --quiet origin "$SYNC_BRANCH"
+  local branch="${1:-$SYNC_BRANCH}"
+  if git rev-parse -q --verify "origin/$branch" >/dev/null 2>&1; then
+    git push --force-with-lease --quiet origin "HEAD:refs/heads/$branch"
   else
-    git push --force --quiet origin "$SYNC_BRANCH"
+    git push --force --quiet origin "HEAD:refs/heads/$branch"
   fi
 }
 
@@ -440,7 +461,12 @@ phase_merge() {
   # LOCAL mirror branch — gone with #636; the upstream-mirror Action keeps
   # the mirror current either way.)
   git remote add upstream "$UPSTREAM_URL"
-  git fetch --depth 100 upstream "$UPSTREAM_BRANCH" --tags
+  # Fetch the synced branch first; tags are best-effort with --force (a fork
+  # can carry stale tag names upstream moved — plain --tags failed on zed with
+  # "would clobber existing tag", which set -e turned into a silent member
+  # failure). --force makes upstream authoritative for upstream tag names.
+  git fetch --depth 100 upstream "$UPSTREAM_BRANCH"
+  git fetch --quiet --tags --force upstream 2>/dev/null || echo "WARNING: upstream tags fetch failed — release identity may be stale" >&2
 
   CURRENT_BRANCH=$(git branch --show-current)
   # ── Release-branch bootstrap ────────────────────────────────────────────
@@ -479,11 +505,19 @@ phase_merge() {
   #      which fails LOUDLY (unrelated histories) instead of skipping.
   MERGE_BASE=$(git merge-base "HEAD" "upstream/$UPSTREAM_BRANCH" 2>/dev/null || echo "")
   if [ -z "$MERGE_BASE" ]; then
-    echo "=== shallow history has no common ancestor — unshallowing upstream ==="
-    git fetch --unshallow upstream "$UPSTREAM_BRANCH" 2>/dev/null \
-      || git fetch --deepen=2000 upstream "$UPSTREAM_BRANCH" 2>/dev/null \
-      || true
-    MERGE_BASE=$(git merge-base "HEAD" "upstream/$UPSTREAM_BRANCH" 2>/dev/null || echo "")
+    # A fork far behind upstream (zed: ~2.9k commits) has no ancestor inside
+    # the two 100-deep windows. Deepen in bounded steps until a merge-base
+    # appears; fall back to unshallow only if steps are exhausted.
+    echo "=== shallow history has no common ancestor — deepening upstream ==="
+    _deepen_n=0
+    while [ -z "$MERGE_BASE" ] && [ "$_deepen_n" -lt 4 ]; do
+      _deepen_n=$((_deepen_n + 1))
+      if ! git fetch --deepen=5000 upstream "$UPSTREAM_BRANCH" 2>/dev/null; then
+        git fetch --unshallow upstream "$UPSTREAM_BRANCH" 2>/dev/null || true
+        break
+      fi
+      MERGE_BASE=$(git merge-base "HEAD" "upstream/$UPSTREAM_BRANCH" 2>/dev/null || echo "")
+    done
   fi
   UPSTREAM_HEAD=$(git rev-parse "upstream/$UPSTREAM_BRANCH")
 
@@ -555,7 +589,10 @@ phase_merge() {
        "/tmp/${FORK_NAME}-additive.txt" "/tmp/${FORK_NAME}-deletions.txt"
 
   SYNC_DATE=$(date +%Y-%m-%d)
-  SYNC_BRANCH="rezus/sync-${SYNC_DATE}"
+  # STABLE sync branch per fork base branch (no date): every run force-updates
+  # this branch and REUSES its one open PR; the old date-stamped shape opened a
+  # new PR every week (PR pileup across rezusforks).
+  SYNC_BRANCH="rezus/sync-${FORK_DEFAULT_BRANCH//\//-}"
 
   # Branch the sync work off the RELEASE branch (not upstream) so the merge
   # result is release + upstream-delta — a clean superset that PRs back.
@@ -604,14 +641,16 @@ phase_merge() {
     echo "Conflicting files:"; echo "$CONFLICT_FILES" | sed 's/^/  - /'
     git add -A 2>/dev/null || true
     git commit --no-edit --quiet 2>/dev/null || true   # conclude the merge WITH markers
-    push_sync_branch 2>&1 || { echo "ERROR: cannot push conflict branch" >&2; exit 3; }
+    CONFLICT_BRANCH="$(conflict_branch_for "$UPSTREAM_BRANCH")"
+    push_sync_branch "$CONFLICT_BRANCH" 2>&1 || { echo "ERROR: cannot push conflict branch" >&2; exit 3; }
     host_label_create "needs-conflict-resolution" 0E8A16 2>/dev/null || true
-    PR_URL=$(host_pr_create "$FORK_DEFAULT_BRANCH" "$SYNC_BRANCH" \
+    PR_URL=$(host_pr_create "$FORK_DEFAULT_BRANCH" "$CONFLICT_BRANCH" \
       "sync: $FORK_NAME — needs conflict resolution ($SYNC_DATE)" \
       "Upstream merge produced conflicts (merge model — localized 3-way regions). The LLM conflict-resolver will resolve on this branch using each patch's declared intent; the monitor merges once every gate passes." \
       "needs-conflict-resolution" 2>/dev/null || echo "")
+    host_pr_close_conflicts "$FORK_DEFAULT_BRANCH" "$CONFLICT_BRANCH" || true
     echo "  resolution PR: ${PR_URL:-<none>}"
-    emit_conflict_event "$CONFLICT_FILES"
+    emit_conflict_event "$CONFLICT_FILES" "$UPSTREAM_BRANCH" "$FORK_DEFAULT_BRANCH" "$CONFLICT_BRANCH"
     exit 2
   fi
   done # merge sources
@@ -782,6 +821,7 @@ phase_pr() {
   PR_URL=$(host_pr_create "$FORK_DEFAULT_BRANCH" "$SYNC_BRANCH" "$PR_TITLE" "$PR_BODY" "$PR_LABEL") || {
     echo "WARNING: failed to open PR: $PR_URL" >&2
   }
+  host_pr_close_conflicts "$FORK_DEFAULT_BRANCH" "$SYNC_BRANCH" || true
   echo "  PR: ${PR_URL:-<none>} (label: $PR_LABEL)"
 
   if [ "$PR_LABEL" = "auto-merge" ] && [ "$AUTO_MERGE" = "true" ]; then
@@ -959,6 +999,7 @@ fi
 # removed — fan-out is Dapr's event fabric (webhook → trigger), not
 # in-script phase state.
 {
+    ensure_writable_gopath
     phase_merge          # exits 0 (up-to-date) or 2 (conflict) or 3 on its own
     phase_hook
     phase_validate

@@ -155,6 +155,7 @@ mapping_conclude_push() {
     echo "$marker_files" | sed 's/^/  - /' >&2
     return 1
   fi
+  ensure_writable_gopath
   if bash "$MAPPING_VALIDATE_CMD" "$base"; then
     # Regen output (SDK/tidy) rides on top of the merge commit.
     if ! git diff --quiet || ! git diff --cached --quiet; then
@@ -185,6 +186,7 @@ mapping_escalate() {
     "sync: $label → $ours needs conflict resolution" \
     "The delta moved into files our line touches. Resolve the 3-way regions on this branch (the rezus intent lives in our side of each marker); merging this PR restores \`ours ⊇ theirs\`. The conflict-resolver resolves this automatically." \
     needs-conflict-resolution) || echo "  (PR may already exist)"
+  host_pr_close_conflicts "$ours" "$conflict_branch" || true
   echo "  conflict PR: ${pr_url:-<none>} (label: needs-conflict-resolution)"
   emit_conflict_event "${row_conflict_files:-$files}" "$label" "$ours" "$conflict_branch"
 }
