@@ -254,14 +254,16 @@ SHIM
 # the REAL gate command.
 cat > "$E2E/bin/harmostes" <<SHIM
 #!/usr/bin/env bash
-wd=""; gate=""; prev=""
+wd=""; gate=""; model=""; prev=""
 for a in "\$@"; do
   case "\$prev" in
     --workdir) wd="\$a" ;;
     --gate) gate="\$a" ;;
+    --model) model="\$a" ;;
   esac
   prev="\$a"
 done
+echo "[shim-agent] model=\$model" >> "$E2E/agent.log"
 cd "\$wd"
 printf 'resolved-upstream+delta\n' > f.txt
 git add -A && git commit -qm "RZ/resolve: fixture resolution" && git push -q origin HEAD
@@ -274,6 +276,9 @@ chmod +x "$E2E/bin/yq" "$E2E/bin/harmostes"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$E2E/bin/pi" && chmod +x "$E2E/bin/pi"
 export PATH="$E2E/bin:$PATH"
 export MAINT_DIR="$E2E/maint" HOME="$E2E/home" GIT_CONFIG_GLOBAL="$E2E/home/.gitconfig" ZAI_API_KEY=dummy
+# The generic agent settings ConfigMap projects worker.agentModel here; the
+# resolver no longer has its own RESOLVER_MODEL pin.
+export HARMOSTES_AGENT_MODEL="litellm/test/generic-model"
 
 PAYLOAD='{"fork":"forgejo-e2e","row":{"theirs":"v16.0/forgejo","ours":"rezus/forgejo-16"},"conflict_branch":"conflict/v16.0-forgejo"}'
 # platform=local: host_pr_merge merges INSIDE the resolver clone and never
@@ -302,6 +307,9 @@ CONTENT=$(git -C "$FORKG" show refs/heads/conflict/v16.0-forgejo:f.txt)
   && ok "resolved content on the branch (real gate ran green)" \
   || fail "unexpected resolved content: $CONTENT"
 grep -q "shim-agent" "$E2E/agent.log" && ok "harmostes agent phase ran (shim)" || fail "agent phase never ran"
+grep -q "shim-agent\] model=litellm/test/generic-model" "$E2E/agent.log" \
+  && ok "resolver passed the generic HARMOSTES_AGENT_MODEL to harmostes" \
+  || { fail "resolver did not pass the generic model"; grep shim-agent "$E2E/agent.log" >&2 || true; }
 grep -q "GATES GREEN" "$E2E/agent.log" && ok "REAL gate-resolved.sh green on the resolution" || fail "gate not green"
 grep -q "supersession + mint skipped" "$E2E/run.out" \
   && ok "containment guard: supersession+mint skipped when the release line lacks the row" \
@@ -333,7 +341,7 @@ test_close_conflicts() {
 #!/usr/bin/env bash
 echo "\$*" >> "$E2E/gh.log"
 if [ "\$1 \$2" = "pr list" ]; then
-  printf '%s\\n' '[{"number":148,"headRefName":"conflict/v16.0-forgejo-old"},{"number":149,"headRefName":"conflict/v16.0-forgejo"},{"number":200,"headRefName":"feature/x"}]'
+  printf '%s\\n' '[{"number":148,"headRefName":"conflict/v16.0-forgejo-old","url":"https://github.com/rezuscloud/forgejo-e2e/pull/148"},{"number":149,"headRefName":"conflict/v16.0-forgejo","url":"https://github.com/rezuscloud/forgejo-e2e/pull/149"},{"number":200,"headRefName":"feature/x","url":"https://github.com/rezuscloud/forgejo-e2e/pull/200"}]'
 fi
 exit 0
 SHIM
@@ -346,11 +354,44 @@ grep -qE "pr close (149|200)" "$E2E/gh.log" && fail "close filter widened (149/2
 # Injection probe: the breakout value from the review must NOT widen the filter.
 : > "$E2E/gh.log"
 host_pr_close_conflicts "rezus/forgejo-16" 'x" or "y"=="y'
-# With a bogus keep BOTH conflict/* PRs are legitimately selected (neither
+# With a bogus keep BOTH sync/conflict PRs are legitimately selected (neither
 # equals the keep) — the property under test is that the filter can never
-# reach non-conflict PRs.
+# reach unrelated PRs.
 grep -qE "pr close 200" "$E2E/gh.log" && fail "injection widened the filter to non-conflict PRs" \
-  || ok "injection probe: filter confined to conflict/* (200 untouched)"
+  || ok "injection probe: filter confined to sync/conflict prefixes (200 untouched)"
+
+# Label creation must use gh 2.63-valid flags (the old --if-not-exists/--quiet
+# always failed, silently leaving every sync PR unlabelled).
+: > "$E2E/gh.log"
+_git_host_ry() {
+  case "$1" in
+    '.fork.platform // .subtree.platform // "github"') echo github ;;
+    '.fork.url // .subtree.url') echo "https://github.com/rezuscloud/forgejo-e2e" ;;
+    *) echo "" ;;
+  esac
+}
+host_label_create "needs-conflict-resolution" 0E8A16
+grep -q "label create needs-conflict-resolution" "$E2E/gh.log" \
+  && ok "host_label_create invokes gh label create" \
+  || fail "host_label_create did not invoke gh label create"
+grep -q -- "--force" "$E2E/gh.log" \
+  && ok "host_label_create uses gh 2.63-valid --force" \
+  || fail "host_label_create still uses unsupported flags"
+grep -q -- "--if-not-exists" "$E2E/gh.log" \
+  && fail "host_label_create still passes --if-not-exists" \
+  || ok "host_label_create no longer passes --if-not-exists"
+
+# Stable branches must REUSE the existing open PR (gh pr create would fail
+# and the fallback would open a duplicate).
+: > "$E2E/gh.log"
+pr_out=$(host_pr_create "rezus/forgejo-16" "rezus/sync-rezus-forgejo-16" "t" "b" "needs-conflict-resolution")
+grep -q "pr edit 148 .*--add-label needs-conflict-resolution" "$E2E/gh.log" \
+  && ok "host_pr_create reuses existing PR and refreshes its label" \
+  || fail "host_pr_create did not reuse existing PR"
+grep -q "pr create" "$E2E/gh.log" \
+  && fail "host_pr_create attempted a duplicate PR create" \
+  || ok "host_pr_create did not attempt a duplicate PR"
+case "$pr_out" in https://github.com/rezuscloud/forgejo-e2e/pull/148) ok "host_pr_create returned existing PR URL" ;; *) fail "unexpected existing PR URL: $pr_out" ;; esac
 }
 test_close_conflicts
 

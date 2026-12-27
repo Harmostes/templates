@@ -76,6 +76,14 @@ spec:
           ports:
             - name: http
               containerPort: 8080
+          # Generic agent settings (model + fallback chain + failover deadline)
+          # from the chart-rendered harmostes-agent-settings ConfigMap. The
+          # resolver carries NO workflow-specific model pin: worker.agentModel
+          # in the config tier is the one decision value, projected by the
+          # chart into both the worker pool env and this ConfigMap.
+          envFrom:
+            - configMapRef:
+                name: harmostes-agent-settings
           env:
             - name: NAMESPACE
               value: harmostes
@@ -88,11 +96,9 @@ spec:
               value: python3 /usr/local/bin/harmostes.py
             - name: SKILL_PATH
               value: /workspace/skill/SKILL.md
-            # RESOLVER_MODEL IS A CONFIG-TIER DECISION — deliberately ABSENT
-            # from this base. The fork-maintenance Kustomization in k8s-config
-            # patches it (litellm/-prefixed; render-conformance enforces the
-            # patch's presence). An unqualified fallback is unreachable under
-            # the registered provider (r1 review, P4).
+            # The model arrives via envFrom harmostes-agent-settings above —
+            # HARMOSTES_AGENT_MODEL (plus LITELLM_FALLBACKS and the failover
+            # deadline). No RESOLVER_MODEL pin exists here or in k8s-config.
             - name: LITELLM_URL
               valueFrom:
                 secretKeyRef:

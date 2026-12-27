@@ -165,8 +165,11 @@ host_label_create() {
   case "$platform" in
     github)
       # --repo accepts OWNER/REPO; full git URLs are not reliably resolved.
-      gh label create "$label" --repo "$owner_repo" --color "$color" \
-        --if-not-exists --quiet 2>/dev/null || true
+      # gh 2.63 has no --if-not-exists/--quiet: --force creates or updates,
+      # and the redirection silences the normal output (the old flags failed
+      # every time and were swallowed by || true, leaving every sync PR
+      # unlabelled).
+      gh label create "$label" --repo "$owner_repo" --color "$color" --force >/dev/null 2>&1 || true
       ;;
     forgejo)
       # Codeberg/Gitea expects color WITH leading '#'.
@@ -189,11 +192,29 @@ host_pr_create() {
 
   case "$platform" in
     github)
+      # One open PR per (base, head): a stable sync/conflict branch force-
+      # updated by the next run must REUSE its PR, never fail and never open
+      # a second one. Labels are applied/refreshed on the existing PR too.
+      local existing num url
+      existing=$(gh pr list --repo "$FORK_URL" --state open --base "$base" --head "$head" \
+                   --json number,url 2>/dev/null | jq -r '.[0] // empty | "\(.number) \(.url)"' 2>/dev/null || true)
+      if [ -n "$existing" ]; then
+        num="${existing%% *}"; url="${existing#* }"
+        [ -n "$label" ] && gh pr edit "$num" --repo "$FORK_URL" --add-label "$label" >/dev/null 2>&1 || true
+        echo "$url"
+        return 0
+      fi
       # First attempt with the label; fall back without it (label/perm issues).
-      gh pr create --repo "$FORK_URL" --base "$base" --head "$head" \
-        --title "$title" ${label:+--label "$label"} --body "$body" 2>&1 || \
-        gh pr create --repo "$FORK_URL" --base "$base" --head "$head" \
-          --title "$title" --body "$body" 2>&1
+      url=$(gh pr create --repo "$FORK_URL" --base "$base" --head "$head" \
+        --title "$title" ${label:+--label "$label"} --body "$body" 2>&1) || \
+        url=$(gh pr create --repo "$FORK_URL" --base "$base" --head "$head" \
+          --title "$title" --body "$body" 2>&1)
+      if [ -n "$label" ] && [ -n "$url" ]; then
+        local n
+        n=$(printf '%s' "$url" | sed -nE 's#.*/pull/([0-9]+).*#\1#p')
+        [ -n "$n" ] && gh pr edit "$n" --repo "$FORK_URL" --add-label "$label" >/dev/null 2>&1 || true
+      fi
+      printf '%s\n' "$url"
       ;;
     local)
       # No PR API on a file:// repo; report a synthetic URL. The merge itself
@@ -265,10 +286,10 @@ host_pr_merge() {
   git rev-parse "origin/$FORK_DEFAULT_BRANCH" 2>/dev/null || git rev-parse HEAD
 }
 
-# ---- PR close (stale-conflict supersession, #637) ----------------------------
-# Closes open conflict/* PRs into <base> other than <keep_head>. The stable
-# per-row conflict branch means exactly ONE live conflict PR per row; once it
-# merges, stray conflict PRs (pre-#637 date-stamped ones) are superseded.
+# ---- PR close (stale sync/conflict supersession, #637) ----------------------
+# Closes open conflict/* AND rezus/sync-* PRs into <base> other than
+# <keep_head>. Stable sync/conflict branches mean exactly ONE live sync PR per
+# fork; stray date-stamped PRs from the old shape are superseded on every run.
 host_pr_close_conflicts() {
   local base="$1" keep_head="$2"
   local platform owner_repo nums n
@@ -283,7 +304,7 @@ host_pr_close_conflicts() {
       nums=$(gh pr list --repo "$FORK_URL" --state open --base "$base" \
               --json number,headRefName 2>/dev/null \
               | jq -r --arg keep "$keep_head" \
-                '.[] | select((.headRefName | startswith("conflict/")) and .headRefName != $keep) | .number' \
+                '.[] | select(((.headRefName | startswith("conflict/")) or (.headRefName | startswith("rezus/sync-"))) and .headRefName != $keep) | .number' \
               2>/dev/null || true)
       for n in $nums; do
         gh pr close "$n" --repo "$FORK_URL" \
@@ -294,7 +315,7 @@ host_pr_close_conflicts() {
       nums=$(curl -sf "${FORGEJO_API}/repos/${owner_repo}/pulls?state=open" \
               -H "Authorization: token ${FORK_TOKEN}" 2>/dev/null \
               | jq -r --arg b "$base" --arg keep "$keep_head" \
-                '.[] | select(.base.ref==$b and .head.ref != $keep and (.head.ref | startswith("conflict/"))) | .number' \
+                '.[] | select(.base.ref==$b and .head.ref != $keep and ((.head.ref | startswith("conflict/")) or (.head.ref | startswith("rezus/sync-")))) | .number' \
               2>/dev/null || true)
       for n in $nums; do
         curl -sf -X PATCH "${FORGEJO_API}/repos/${owner_repo}/issues/${n}" \

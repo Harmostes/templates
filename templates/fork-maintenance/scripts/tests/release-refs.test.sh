@@ -69,9 +69,16 @@ EOF
 
 cd "$FM"
 export GITHUB_TOKEN=dummy-dummy
-OUT=$(timeout 240 bash scripts/sync-fork.sh dapr all 2>&1)
+# The worker image pins GOPATH=/go (unwritable by uid 10001); the engine must
+# fall back to a writable temp GOPATH instead of dying in go regen/validation.
+OUT=$(GOPATH=/proc/harmostes-unwritable timeout 240 bash scripts/sync-fork.sh dapr all 2>&1)
 STATUS=$?
 echo "$OUT" > /var/tmp/rr-test-out.log
+if echo "$OUT" | grep -q "is not writable — using temporary GOPATH"; then
+  ok "unwritable GOPATH falls back to a temporary writable GOPATH"
+else
+  fail "unwritable GOPATH did not trigger the fallback"
+fi
 
 echo "── converged fork + pending release line"
 if echo "$OUT" | grep -q "master already contained — syncing the pending release line"; then
@@ -87,6 +94,11 @@ fi
 
 echo "── host PR merge simulation (file:// shim can't auto-merge)"
 SYNC_BRANCH=$(git --git-dir="$FORK" for-each-ref --format='%(refname:short)' 'refs/heads/rezus/sync-*' | tail -1)
+if echo "$SYNC_BRANCH" | grep -qE '[0-9]{4}-[0-9]{2}-[0-9]{2}'; then
+  fail "sync branch must be stable/date-free (got $SYNC_BRANCH) — dated branches pile up PRs"
+else
+  ok "sync branch is stable/date-free: $SYNC_BRANCH"
+fi
 if [ -n "$SYNC_BRANCH" ]; then
   MC="$WORK/merge-clone"; rm -rf "$MC"
   git clone -q "$FORK" "$MC"
