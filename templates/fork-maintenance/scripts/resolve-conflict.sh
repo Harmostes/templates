@@ -9,7 +9,7 @@
 # (Phase 2) — the Go task→gate→feedback orchestrator baked into the worker
 # image (Harmostes/harmostes cmd/harmostes-agent) that runs ONE warm agent
 # session: the agent resolves the merge's localized
-# 3-way regions + pushes, harmostes runs gate-resolved.sh (markers +
+# 3-way regions + pushes, harmostes-agent runs gate-resolved.sh (markers +
 # validate-fork.sh + signatures), and on failure feeds the error back to the
 # SAME session (the agent keeps context) up to N fixes. Only a green gate
 # deploys. Then this script PR-merges the sync branch into the release + releases.

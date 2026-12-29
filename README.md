@@ -40,7 +40,7 @@ the copy match:
 
 | Template         | Conformance | Drift/contract |
 |------------------|-------------|----------------|
-| fork-maintenance | `v1.11.13` (`-allow-workloads`) | `v1.11.13` (extension copy) |
+| fork-maintenance | `v1.12.45` (`-allow-workloads`) | `v1.12.45` (extension copy) — also the resolver image pin (one train) |
 | pr-review        | `v1.10.0` | `v1.9.4` (plugins + task-contract) |
 | ~~wiki-lint~~ | — | RETIRED (#1076 item 9): the template WAS arch-sync end to end (rig-emit → arch-sync prose → wiki-lint gate → git-push); arch-sync retires with the rendered artifacts — architecture renders from the Knowledge Store in the UI, agents query per-SHA graphs via `graph_query`. Its wiki-maintenance successor arrives as phase 3 item 10 (`wiki-maintenance`). |
 | noop             | `v1.10.0` | `v1.9.2` (plugins) |

@@ -58,6 +58,18 @@ grep -q "harmostes.py" "$RESOLVER_YAML" \
 grep -q 'value: /usr/local/bin/harmostes-agent' "$RESOLVER_YAML" \
   && ok "HARMOSTES points at the baked Go primitive" \
   || fail "HARMOSTES env must be /usr/local/bin/harmostes-agent"
+grep -q 'automountServiceAccountToken: false' "$RESOLVER_YAML" \
+  && ok "pod holds no cluster token (automount off, no SA)" \
+  || fail "the resolver pod must not carry a k8s token it does not use"
+grep -q 'cp /extensions/sol-pi/sol-pi.json' "$RESOLVER_YAML" \
+  && ok "startup restores the shipped sol-pi profile into the home emptyDir" \
+  || fail "startup must copy the shipped sol-pi profile (the home emptyDir shadows the baked one)"
+SETTINGS=$(grep -o "'{\"defaultProjectTrust[^']*'" "$RESOLVER_YAML" | tr -d "'")
+if printf '%s' "$SETTINGS" | grep -q 'defaultProjectTrust' && ! printf '%s' "$SETTINGS" | grep -q 'packages'; then
+  ok "pi settings: fleet contract, NO packages key (pi-searxng stays out — deliberate)"
+else
+  fail "pi settings must carry the fleet contract and must NOT register packages (pi-searxng absence is deliberate)"
+fi
 
 # ── conflict-subscriber.py: zero startup downloads ──────────────────────────
 echo "# subscriber: no startup code fetch"
@@ -75,6 +87,9 @@ grep -q "harmostes.py" "$RESOLVE" \
 grep -qE 'command -v harmostes( |>)' "$RESOLVE" \
   && fail "bare 'command -v harmostes' trap is back — the ops CLI has NO task verb (#1020)" \
   || ok "no bare-harmostes ops-CLI trap"
+grep -qE ':-(harmostes)}|=\(harmostes\)' "$RESOLVE" \
+  && fail "bare-harmostes default/assignment is back (must be harmostes-agent)" \
+  || ok "no bare-harmostes default or array assignment"
 grep -q 'command -v harmostes-agent' "$RESOLVE" \
   && ok "PATH fallback targets harmostes-agent" \
   || fail "expected a harmostes-agent PATH fallback"
@@ -91,7 +106,7 @@ if ! command -v "$BIN" >/dev/null 2>&1; then
   fail "harmostes-agent not on PATH — CI installs it at v\${KERNEL_CHART}; locally: go install github.com/Harmostes/harmostes/cmd/harmostes-agent@v\${KERNEL_CHART}"
   echo "FAIL: $PASS passed, $FAIL failed"; exit 1
 fi
-ok "binary: $("$BIN" --version 2>/dev/null || echo "$BIN")"
+ok "binary present: $BIN"
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT

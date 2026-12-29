@@ -53,8 +53,14 @@ spec:
       labels:
         app.kubernetes.io/name: fork-conflict-resolver
     spec:
-      # the core service account (k8s API access for the deploy step)
-      serviceAccountName: harmostes-controller
+      # NO service account: nothing in the resolution path talks to the k8s
+      # API (deploy = git-host PR merge + release mint; the old llm-wiki image
+      # needed the controller SA for validate-fork's in-cluster integration
+      # tier — the worker image carries no kubectl, and a declared-but-
+      # unrunnable integration gate now hard-fails instead of silently
+      # skipping). An LLM agent with bash must not hold a cluster token it
+      # does not use. Re-add consciously WITH the consumer.
+      automountServiceAccountToken: false
       containers:
         - name: resolver
           # The component's runtime image is the FLEET's own worker image
@@ -83,6 +89,12 @@ spec:
               mkdir -p /root/.pi/agent &&
               cp /extensions/sol-pi/sol-pi.json /root/.pi/agent/sol-pi.json &&
               printf '%s\n' '{"defaultProjectTrust":"never","httpIdleTimeoutMs":120000,"retry":{"provider":{"maxRetries":1}}}' > /root/.pi/agent/settings.json &&
+              # The home emptyDir also shadows the image's baked git identity
+              # + safe.directory — restore them (clones here are root-owned,
+              # but dubious-ownership must never gate a resolution).
+              git config --global user.name 'harmostes-bot' &&
+              git config --global user.email 'harmostes-bot@harmostes.dev' &&
+              git config --global --add safe.directory '*' &&
               exec python3 /workspace/scripts/conflict-subscriber.py
           ports:
             - name: http

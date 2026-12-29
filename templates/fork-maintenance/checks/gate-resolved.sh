@@ -2,9 +2,9 @@
 # =============================================================================
 # gate-resolved.sh — the combined "is this sync branch resolved?" gate
 # =============================================================================
-# Used as harmostes's --gate: exit 0 = green (no markers + validates + signatures),
-# non-zero = fail. On failure, stderr is fed back to the agent by harmostes as a
-# same-session continuation (the agent fixes in context, harmostes re-runs this).
+# Used as harmostes-agent's --gate: exit 0 = green (no markers + validates + signatures),
+# non-zero = fail. On failure, stderr is fed back to the agent by harmostes-agent as a
+# same-session continuation (the agent fixes in context, harmostes-agent re-runs this).
 #
 # Usage: gate-resolved.sh <fork-name> <workdir>
 # =============================================================================

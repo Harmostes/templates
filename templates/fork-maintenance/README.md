@@ -44,6 +44,9 @@ Roll-on-change: the resolver mounts RESOLVER-SCOPED generated CMs
 (hashed names — kustomize rewrites the Deployment refs), so any engine,
 skill, or extension edit in this repo rolls the resolver automatically.
 The defs CM is config-tier static (same posture as the pool's).
+ROLLBACK: because the hashed CM names are pruned on apply, roll back by
+reverting THIS REPO's revision (Flux re-applies the old hashed CMs + the
+old image) — `kubectl rollout undo` alone would reference a pruned CM.
 
 The resolver RUNTIME is the fleet's own worker image
 (`ghcr.io/harmostes/harmostes-worker` at the `KERNEL_CHART` pin — #1020):

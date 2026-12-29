@@ -232,6 +232,102 @@ if [ "${CT_COUNT:-0}" -gt 0 ]; then
 fi
 
 # =============================================================================
+# Harness: forgejo-live — spin up a Forgejo pod/container + run integration tests
+# =============================================================================
+# The only fork-specific integration routine today. Parameterized entirely from
+# the fork definition (image, test module, env), so validate-fork.sh itself
+# stays generic. Runs in-cluster (kubectl) or locally (docker); skips otherwise.
+run_forgejo_live_integration() {
+  local workdir="$1"
+  local image module
+  image=$(ry '.validation.integration.image // "codeberg.org/forgejo/forgejo:15-rootless"')
+  module=$(ry '.validation.integration.module // ""')
+
+  if [ -z "$module" ]; then
+    echo "  Integration: ⚠️ SKIP (no test module declared)"
+    return
+  fi
+
+  # A DECLARED gate that cannot run must not read as green (the platform's
+  # core rule: a change that leaves a verification check red is not done —
+  # the inverse holds too: an environment that cannot run a declared gate
+  # must say so loudly, never silently skip). No runner on this image is a
+  # hard failure; un-declare the gate or fix the image.
+  if ! command -v kubectl >/dev/null 2>&1 && ! command -v docker >/dev/null 2>&1; then
+    echo "  Integration: ❌ FAIL (validation.integration.module='${module}' is declared but no runner exists on this image — install kubectl/docker or un-declare the gate)"
+    return 1
+  fi
+
+  if command -v kubectl >/dev/null 2>&1; then
+    local pod="forgejo-test-${FORK_NAME}-$$" run_rc
+    echo "  Starting Forgejo test pod ($pod)..."
+    kubectl run "$pod" --image="$image" --namespace=fork-maintenance \
+      --env=FORGEJO__security__INSTALL_LOCK=true \
+      --env=FORGEJO__database__DB_TYPE=sqlite3 \
+      --port=3000 >/dev/null 2>&1
+    run_rc=$?
+    if [ "$run_rc" -ne 0 ]; then
+      echo "  Integration: ❌ FAIL (kubectl run exited $run_rc — the declared gate's harness cannot start; fix RBAC/image or un-declare)"
+      return 1
+    fi
+    local i ip token
+    for i in $(seq 1 30); do
+      kubectl exec -n fork-maintenance "$pod" -- curl -sf http://localhost:3000/api/v1/version >/dev/null 2>&1 && break
+      sleep 3
+    done
+    ip=$(kubectl get pod -n fork-maintenance "$pod" -o jsonpath='{.status.podIP}' 2>/dev/null)
+    if [ -n "$ip" ]; then
+      kubectl exec -n fork-maintenance "$pod" -- forgejo admin user create \
+        --admin --username root --password root123456 \
+        --email root@test.local --must-change-password=false 2>/dev/null || true
+      token=$(kubectl exec -n fork-maintenance "$pod" -- forgejo admin user generate-access-token \
+        --username root --token-name ci --scopes all --raw 2>/dev/null || echo "")
+      if [ -n "$token" ]; then
+        if ( cd "$workdir/$module" && \
+             FORGEJO_TEST_URL="http://$ip:3000" FORGEJO_TEST_TOKEN="$token" \
+             FORGEJO_TEST_USER=root FORGEJO_REPO_ROOT="$workdir" \
+             go test -v -tags=integration -timeout=120s ./tests/integration/... 2>&1 ); then
+          echo "  Integration: ✅"
+        else
+          echo "  Integration: ❌ (some tests failed)"
+        fi
+      else
+        echo "  Integration: ❌ FAIL (could not create the forgejo token — no harness verdict is NOT green)"
+      fi
+    else
+      echo "  Integration: ❌ FAIL (Forgejo pod never became ready — a declared gate with no verdict is NOT green)"
+    fi
+    kubectl delete pod -n fork-maintenance "$pod" --force --grace-period=0 >/dev/null 2>&1 || true
+
+  elif command -v docker >/dev/null 2>&1; then
+    local c="forgejo-test-${FORK_NAME}-$$" token
+    docker run -d --name "$c" -p 3199:3000 \
+      -e FORGEJO__security__INSTALL_LOCK=true -e FORGEJO__database__DB_TYPE=sqlite3 \
+      "$image" >/dev/null 2>&1 || true
+    sleep 10
+    docker exec "$c" forgejo admin user create --admin --username root --password root123456 \
+      --email root@test.local --must-change-password=false 2>/dev/null || true
+    token=$(docker exec "$c" forgejo admin user generate-access-token \
+      --username root --token-name ci --scopes all --raw 2>/dev/null || echo "")
+    if [ -n "$token" ]; then
+      if ( cd "$workdir/$module" && \
+           FORGEJO_TEST_URL=http://localhost:3199 FORGEJO_TEST_TOKEN="$token" \
+           FORGEJO_TEST_USER=root FORGEJO_REPO_ROOT="$workdir" \
+           go test -v -tags=integration -timeout=120s ./tests/integration/... 2>&1 ); then
+        echo "  Integration: ✅"
+      else
+        echo "  Integration: ❌ (some tests failed)"
+      fi
+    else
+      echo "  Integration: ⚠️ SKIP (no token)"
+    fi
+    docker rm -f "$c" >/dev/null 2>&1 || true
+  else
+    echo "  Integration: ⚠️ SKIP (no kubectl or docker available)"
+  fi
+}
+
+# =============================================================================
 # Check: integration — opt-in, dispatched by `kind`
 # =============================================================================
 INT_KIND=$(ry '.validation.integration.kind // ""')
@@ -270,84 +366,3 @@ fi
 
 cat "$RESULTS_FILE"
 $ALL_PASS && exit 0 || exit 1
-
-# =============================================================================
-# Harness: forgejo-live — spin up a Forgejo pod/container + run integration tests
-# =============================================================================
-# The only fork-specific integration routine today. Parameterized entirely from
-# the fork definition (image, test module, env), so validate-fork.sh itself
-# stays generic. Runs in-cluster (kubectl) or locally (docker); skips otherwise.
-run_forgejo_live_integration() {
-  local workdir="$1"
-  local image module
-  image=$(ry '.validation.integration.image // "codeberg.org/forgejo/forgejo:15-rootless"')
-  module=$(ry '.validation.integration.module // ""')
-
-  if [ -z "$module" ]; then
-    echo "  Integration: ⚠️ SKIP (no test module declared)"
-    return
-  fi
-
-  if command -v kubectl >/dev/null 2>&1; then
-    local pod="forgejo-test-${FORK_NAME}-$$"
-    echo "  Starting Forgejo test pod ($pod)..."
-    kubectl run "$pod" --image="$image" --namespace=fork-maintenance \
-      --env=FORGEJO__security__INSTALL_LOCK=true \
-      --env=FORGEJO__database__DB_TYPE=sqlite3 \
-      --port=3000 >/dev/null 2>&1 || true
-    local i ip token
-    for i in $(seq 1 30); do
-      kubectl exec -n fork-maintenance "$pod" -- curl -sf http://localhost:3000/api/v1/version >/dev/null 2>&1 && break
-      sleep 3
-    done
-    ip=$(kubectl get pod -n fork-maintenance "$pod" -o jsonpath='{.status.podIP}' 2>/dev/null)
-    if [ -n "$ip" ]; then
-      kubectl exec -n fork-maintenance "$pod" -- forgejo admin user create \
-        --admin --username root --password root123456 \
-        --email root@test.local --must-change-password=false 2>/dev/null || true
-      token=$(kubectl exec -n fork-maintenance "$pod" -- forgejo admin user generate-access-token \
-        --username root --token-name ci --scopes all --raw 2>/dev/null || echo "")
-      if [ -n "$token" ]; then
-        if ( cd "$workdir/$module" && \
-             FORGEJO_TEST_URL="http://$ip:3000" FORGEJO_TEST_TOKEN="$token" \
-             FORGEJO_TEST_USER=root FORGEJO_REPO_ROOT="$workdir" \
-             go test -v -tags=integration -timeout=120s ./tests/integration/... 2>&1 ); then
-          echo "  Integration: ✅"
-        else
-          echo "  Integration: ❌ (some tests failed)"
-        fi
-      else
-        echo "  Integration: ⚠️ SKIP (could not create token)"
-      fi
-    else
-      echo "  Integration: ⚠️ SKIP (Forgejo pod not ready)"
-    fi
-    kubectl delete pod -n fork-maintenance "$pod" --force --grace-period=0 >/dev/null 2>&1 || true
-
-  elif command -v docker >/dev/null 2>&1; then
-    local c="forgejo-test-${FORK_NAME}-$$" token
-    docker run -d --name "$c" -p 3199:3000 \
-      -e FORGEJO__security__INSTALL_LOCK=true -e FORGEJO__database__DB_TYPE=sqlite3 \
-      "$image" >/dev/null 2>&1 || true
-    sleep 10
-    docker exec "$c" forgejo admin user create --admin --username root --password root123456 \
-      --email root@test.local --must-change-password=false 2>/dev/null || true
-    token=$(docker exec "$c" forgejo admin user generate-access-token \
-      --username root --token-name ci --scopes all --raw 2>/dev/null || echo "")
-    if [ -n "$token" ]; then
-      if ( cd "$workdir/$module" && \
-           FORGEJO_TEST_URL=http://localhost:3199 FORGEJO_TEST_TOKEN="$token" \
-           FORGEJO_TEST_USER=root FORGEJO_REPO_ROOT="$workdir" \
-           go test -v -tags=integration -timeout=120s ./tests/integration/... 2>&1 ); then
-        echo "  Integration: ✅"
-      else
-        echo "  Integration: ❌ (some tests failed)"
-      fi
-    else
-      echo "  Integration: ⚠️ SKIP (no token)"
-    fi
-    docker rm -f "$c" >/dev/null 2>&1 || true
-  else
-    echo "  Integration: ⚠️ SKIP (no kubectl or docker available)"
-  fi
-}
