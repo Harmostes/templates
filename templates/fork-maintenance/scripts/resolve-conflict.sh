@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # =============================================================================
-# resolve-conflict.sh — merge + harmostes-orchestrated agent + gate/deploy
+# resolve-conflict.sh — merge + harmostes-agent-orchestrated agent + gate/deploy
 # =============================================================================
 # sync-fork.sh merges the upstream release branch into the fork's release branch
 # (off a sync branch); on conflict it opens a needs-conflict-resolution PR +
 # emits fork.conflict.needs-resolution. THIS script is the consumer: it REDOES
-# the merge (Phase 1) and, where it conflicts, hands the work to harmostes
-# (Phase 2) — a shared pi.dev RPC orchestrator (github.com/tibrezus/harmostes)
-# that runs ONE warm agent session: the agent resolves the merge's localized
-# 3-way regions + pushes, harmostes runs gate-resolved.sh (markers +
+# the merge (Phase 1) and, where it conflicts, hands the work to harmostes-agent
+# (Phase 2) — the Go task→gate→feedback orchestrator baked into the worker
+# image (Harmostes/harmostes cmd/harmostes-agent) that runs ONE warm agent
+# session: the agent resolves the merge's localized
+# 3-way regions + pushes, harmostes-agent runs gate-resolved.sh (markers +
 # validate-fork.sh + signatures), and on failure feeds the error back to the
 # SAME session (the agent keeps context) up to N fixes. Only a green gate
 # deploys. Then this script PR-merges the sync branch into the release + releases.
@@ -18,7 +19,7 @@
 #
 # Usage: resolve-conflict.sh <fork-name>
 # Env:   ZAI_API_KEY|LLM_WIKI_ZAI_TOKEN, <host token>, HARMOSTES_AGENT_MODEL, SKILL_PATH,
-#        MAINT_DIR, HARMOSTES (default 'harmostes'), FORK_MAINTENANCE_WIKI,
+#        MAINT_DIR, HARMOSTES (default 'harmostes-agent'), FORK_MAINTENANCE_WIKI,
 #        RESOLVER_FIX_RETRIES (default 3), RESOLVER_TIMEOUT (default 1800)
 # =============================================================================
 set -euo pipefail
@@ -30,7 +31,7 @@ DEF_FILE="$MAINT_DIR/forks/${FORK_NAME}.yaml"
 MODEL="${HARMOSTES_AGENT_MODEL:-}"
 SKILL_PATH="${SKILL_PATH:-$HOME/.agents/skills/fork-maintenance/SKILL.md}"
 WIKI_REPO="${FORK_MAINTENANCE_WIKI:-https://github.com/rezuscloud/llm-wiki}"
-HARMOSTES="${HARMOSTES:-harmostes}"
+HARMOSTES="${HARMOSTES:-harmostes-agent}"
 
 [ -f "$DEF_FILE" ] || { echo "ERROR: fork definition not found: $DEF_FILE" >&2; exit 1; }
 if [ -z "${ZAI_API_KEY:-}" ] && [ -n "${LLM_WIKI_ZAI_TOKEN:-}" ]; then export ZAI_API_KEY="$LLM_WIKI_ZAI_TOKEN"; fi
@@ -40,18 +41,17 @@ if [ "${RESOLVER_PHASE1_ONLY:-0}" != "1" ]; then
   [ -n "${ZAI_API_KEY:-}" ] || { echo "ERROR: ZAI_API_KEY not set" >&2; exit 1; }
   command -v pi >/dev/null 2>&1 || { echo "ERROR: pi not on PATH" >&2; exit 1; }
 fi
-# Resolve the harmostes binary into an ARRAY so a "python3 /path/harmostes.py"
-# value word-splits correctly (a quoted scalar would be one command name →
-# exit 127). Honors $HARMOSTES, else 'harmostes' on PATH, else the baked-in .py.
+# Resolve the orchestrator into an ARRAY so a multi-word $HARMOSTES value
+# word-splits correctly (a quoted scalar would be one command name → exit 127).
+# Honors $HARMOSTES, else 'harmostes-agent' on PATH. NOT 'harmostes': the ops
+# CLI shares the image and has no task verb (#1020).
 if [ "${RESOLVER_PHASE1_ONLY:-0}" != "1" ]; then
   if [ -n "${HARMOSTES:-}" ]; then
       read -ra HARMOSTES_CMD <<<"$HARMOSTES"
-  elif command -v harmostes >/dev/null 2>&1; then
-      HARMOSTES_CMD=(harmostes)
-  elif [ -x /usr/local/bin/harmostes.py ]; then
-      HARMOSTES_CMD=(python3 /usr/local/bin/harmostes.py)
+  elif command -v harmostes-agent >/dev/null 2>&1; then
+      HARMOSTES_CMD=(harmostes-agent)
   else
-      echo "ERROR: harmostes not found" >&2; exit 1
+      echo "ERROR: harmostes-agent not found (set HARMOSTES to the orchestrator path)" >&2; exit 1
   fi
 fi
 
@@ -141,7 +141,7 @@ if [ -n "$TRUNK" ] && [ "$THEIRS" = "trunk/$TRUNK" ]; then
   MERGE_LABEL="trunk"
 fi
 
-echo "=== resolve-conflict: $FORK_NAME (merge + harmostes) ==="
+echo "=== resolve-conflict: $FORK_NAME (merge + harmostes-agent) ==="
 source "$SCRIPT_DIR/git-host.sh"
 host_setup
 
@@ -208,7 +208,7 @@ if ! git merge --no-ff --no-edit \
      -m "RZ/sync: merge ${MERGE_LABEL} ${MERGE_REF} into ${OURS} (${SYNC_DATE})" \
      "$MERGE_TARGET"; then
   NEEDS_LLM=1
-  echo "  merge stopped on a conflict — harmostes will drive it"
+  echo "  merge stopped on a conflict — harmostes-agent will drive it"
 else
   echo "  merge clean"
 fi
@@ -221,9 +221,9 @@ if [ "${RESOLVER_PHASE1_ONLY:-0}" = "1" ]; then
   exit 0
 fi
 
-# ── Phase 2: harmostes — agent task → gate → feedback-as-session-continuation ─
-# harmostes drives ONE warm pi RPC session. The agent resolves the merge's 3-way
-# conflict regions + pushes; harmostes runs gate-resolved.sh (markers +
+# ── Phase 2: harmostes-agent — agent task → gate → feedback-as-session-continuation ─
+# The orchestrator drives ONE warm pi RPC session. The agent resolves the merge's 3-way
+# conflict regions + pushes; harmostes-agent runs gate-resolved.sh (markers +
 # validate-fork.sh + signatures); on failure it feeds the error back to the SAME
 # session up to RESOLVER_FIX_RETRIES. Exit 0 = gate green; 1 = failed after N; 2 = pi error.
 if [ "$NEEDS_LLM" = "1" ]; then
@@ -264,7 +264,7 @@ session), fix it on $SYNC_BRANCH and push again. The release branch is sacrosanc
 PROMPT
 
   echo ""
-  echo "=== harmostes: agent task → gate → feedback (warm pi RPC session) ==="
+  echo "=== harmostes-agent: agent task → gate → feedback (warm pi RPC session) ==="
   set +e
   "${HARMOSTES_CMD[@]}" task \
     --skill "$SKILL_PATH" --model "$MODEL" --tools read,bash,edit,grep \
@@ -278,7 +278,7 @@ PROMPT
   set -e
   if [ "$HARMOSTES_RC" -ne 0 ]; then
     echo ""
-    echo "=== Not resolved (harmostes exit $HARMOSTES_RC) — PR stays labelled needs-conflict-resolution ==="
+    echo "=== Not resolved (harmostes-agent exit $HARMOSTES_RC) — PR stays labelled needs-conflict-resolution ==="
     # The conflict branch is the resolver's stable thread (#637) and the
     # plugin force-updates it on each walk; a plain push is rejected. Lease
     # against the fetched remote state so the branch stays coherent.
@@ -303,7 +303,7 @@ echo "=== Conflicts resolved — opening PR + triggering merge ==="
 host_label_create "auto-merge" 0E8A16 2>/dev/null || true
 PR_URL=$(host_pr_create "$OURS" "$SYNC_BRANCH" \
   "RZ/resolve: $FORK_NAME — merge conflicts resolved by agent ($SYNC_DATE)" \
-  "Upstream merge conflicts (localized 3-way regions) resolved via harmostes (pi RPC + skill + wiki intent + gate-feedback loop)." \
+  "Upstream merge conflicts (localized 3-way regions) resolved via harmostes-agent (pi RPC + skill + wiki intent + gate-feedback loop)." \
   "auto-merge" 2>/dev/null || echo "")
 echo "  PR: ${PR_URL:-<none>} (existing conflict PR reused when open — stable branch, #637)"
 

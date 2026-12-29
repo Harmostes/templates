@@ -163,7 +163,7 @@ yq -r "$CHAIN" "$TD/none.yaml" | grep -qx off \
 # ══════════════════════════════════════════════════════════════════════════════
 # END-TO-END: resolve-conflict.sh against a two-branch mapping fixture (#637
 # review finding 1: the row ref must be fetched; finding 3: payload row context
-# validated against the def). Hermetic: file:// remotes, yq/gh/harmostes shims,
+# validated against the def). Hermetic: file:// remotes, yq/gh/harmostes-agent shims,
 # platform=local (no auth, real git merges).
 # ══════════════════════════════════════════════════════════════════════════════
 echo "# resolve-conflict e2e (mapping row, platform=local)"
@@ -250,9 +250,11 @@ case "\$EXPR" in
   *) echo "" ;;
 esac
 SHIM
-# harmostes shim: plays the agent (resolve deterministically, push) then runs
+# harmostes-agent shim: plays the agent (resolve deterministically, push) then runs
+# the REAL gate command. NAMED harmostes-agent — what resolve-conflict.sh
+# resolves by default since #1020 (the Go primitive in the worker image).
 # the REAL gate command.
-cat > "$E2E/bin/harmostes" <<SHIM
+cat > "$E2E/bin/harmostes-agent" <<SHIM
 #!/usr/bin/env bash
 wd=""; gate=""; model=""; prev=""
 for a in "\$@"; do
@@ -270,9 +272,9 @@ git add -A && git commit -qm "RZ/resolve: fixture resolution" && git push -q ori
 echo "[shim-agent] resolved + pushed \$(git rev-parse --abbrev-ref HEAD)" >> "$E2E/agent.log"
 eval "\$gate" >> "$E2E/agent.log" 2>&1
 SHIM
-chmod +x "$E2E/bin/yq" "$E2E/bin/harmostes"
+chmod +x "$E2E/bin/yq" "$E2E/bin/harmostes-agent"
 # The resolver gates on credentials + the pi binary at startup even though the
-# shimmed harmostes never invokes either — satisfy the checks.
+# shimmed harmostes-agent never invokes either — satisfy the checks.
 printf '#!/usr/bin/env bash\nexit 0\n' > "$E2E/bin/pi" && chmod +x "$E2E/bin/pi"
 export PATH="$E2E/bin:$PATH"
 export MAINT_DIR="$E2E/maint" HOME="$E2E/home" GIT_CONFIG_GLOBAL="$E2E/home/.gitconfig" ZAI_API_KEY=dummy
@@ -306,9 +308,9 @@ CONTENT=$(git -C "$FORKG" show refs/heads/conflict/v16.0-forgejo:f.txt)
 [ "$CONTENT" = "resolved-upstream+delta" ] \
   && ok "resolved content on the branch (real gate ran green)" \
   || fail "unexpected resolved content: $CONTENT"
-grep -q "shim-agent" "$E2E/agent.log" && ok "harmostes agent phase ran (shim)" || fail "agent phase never ran"
+grep -q "shim-agent" "$E2E/agent.log" && ok "harmostes-agent agent phase ran (shim)" || fail "agent phase never ran"
 grep -q "shim-agent\] model=litellm/test/generic-model" "$E2E/agent.log" \
-  && ok "resolver passed the generic HARMOSTES_AGENT_MODEL to harmostes" \
+  && ok "resolver passed the generic HARMOSTES_AGENT_MODEL to harmostes-agent" \
   || { fail "resolver did not pass the generic model"; grep shim-agent "$E2E/agent.log" >&2 || true; }
 grep -q "GATES GREEN" "$E2E/agent.log" && ok "REAL gate-resolved.sh green on the resolution" || fail "gate not green"
 grep -q "supersession + mint skipped" "$E2E/run.out" \
