@@ -57,21 +57,32 @@ spec:
       serviceAccountName: harmostes-controller
       containers:
         - name: resolver
-          # the component's runtime image (a #507-era llm-wiki build carrying
-          # pi + git + kubectl); the config tier may pin a different tag
-          image: ghcr.io/tibrezus/llm-wiki-controller:0.3.0
+          # The component's runtime image is the FLEET's own worker image
+          # (#1020 — replaces the #507-era llm-wiki build): it bakes everything
+          # the resolver needs — the Go harmostes-agent primitive + the pi
+          # version piargs targets (one image, one coherent pair), git, jq,
+          # yq, gh, python3, go. Nothing is downloaded at pod startup.
+          # The tag rides THIS template's kernel pin (the same
+          # KERNEL_CHART train as the vendored-engine drift guards in CI —
+          # scripts/tests/resolver-runtime.test.sh asserts the two agree);
+          # the config tier may pin a different tag.
+          image: ghcr.io/harmostes/harmostes-worker:1.12.45
           imagePullPolicy: Always
           command: ["/bin/sh", "-c"]
           args:
             - |
-              # Register the litellm-provider pi extension (mounted at
-              # /extensions/litellm-provider) so resolve-conflict.sh's agent
-              # uses litellm/* models. The worker image bakes this in; the
-              # resolver image doesn't — write it at startup.
+              # Pi session settings for the resolver's agent (the home
+              # emptyDir shadows the image's baked ~/.pi): the fleet contract
+              # (defaultProjectTrust=never, 2-min idle backstop, one provider
+              # retry) MINUS pi-searxng — conflict resolution is git surgery,
+              # not web research; its absence is deliberate. The
+              # litellm-provider extension needs NO registration here: piargs
+              # -e-loads every in-image extension, and the template's own
+              # copy is mounted at the same path (/extensions/litellm-provider),
+              # so the vendored, drift-guarded bytes win.
               mkdir -p /root/.pi/agent &&
-              printf '%s\n' '{"packages":["/extensions/litellm-provider"]}' > /root/.pi/agent/settings.json &&
-              # No npm:pi-searxng (the worker image bakes it): conflict
-              # resolution is git surgery, not web research — deliberate.
+              cp /extensions/sol-pi/sol-pi.json /root/.pi/agent/sol-pi.json &&
+              printf '%s\n' '{"defaultProjectTrust":"never","httpIdleTimeoutMs":120000,"retry":{"provider":{"maxRetries":1}}}' > /root/.pi/agent/settings.json &&
               exec python3 /workspace/scripts/conflict-subscriber.py
           ports:
             - name: http
@@ -91,9 +102,11 @@ spec:
               value: /workspace/scripts/resolve-conflict.sh
             - name: MAINT_DIR
               value: /workspace
-            # the shared pi RPC orchestrator (downloaded on startup)
+            # the shared task→gate→feedback orchestrator — the Go primitive
+            # baked into this image (#1020: the raw-main python stub and its
+            # startup download are gone)
             - name: HARMOSTES
-              value: python3 /usr/local/bin/harmostes.py
+              value: /usr/local/bin/harmostes-agent
             - name: SKILL_PATH
               value: /workspace/skill/SKILL.md
             # The model arrives via envFrom harmostes-agent-settings above —

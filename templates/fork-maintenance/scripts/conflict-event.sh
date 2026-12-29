@@ -84,9 +84,9 @@ emit_conflict_event() {
 # and the rezus/sync-<date> branch". `|`-separated (never in a git ref) and
 # parsed with IFS='|' — an IFS-whitespace separator (space/tab) makes `read`
 # strip empty leading/trailing fields, shifting partial rows. Parsed with
-# python3: guaranteed present in both run contexts (worker image ships
-# harmostes.py; the resolver pod runs conflict-subscriber.py on it), unlike
-# jq on the resolver image.
+# python3: guaranteed present in both run contexts (the worker image ships
+# Debian python3 and, since #1020, the resolver runs the same image) — no
+# host-specific tool assumption.
 event_row_context() {
   python3 - "$1" <<'PYEOF'
 import json, sys

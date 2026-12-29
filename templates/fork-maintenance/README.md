@@ -45,6 +45,15 @@ Roll-on-change: the resolver mounts RESOLVER-SCOPED generated CMs
 skill, or extension edit in this repo rolls the resolver automatically.
 The defs CM is config-tier static (same posture as the pool's).
 
+The resolver RUNTIME is the fleet's own worker image
+(`ghcr.io/harmostes/harmostes-worker` at the `KERNEL_CHART` pin — #1020):
+it bakes the Go `harmostes-agent` orchestrator + the pi version piargs
+targets (one image, one coherent pair) plus every tool the resolution path
+needs (git, jq, yq, gh, python3, go). The pod downloads NOTHING at startup
+(a CI guard rejects any `urllib`/`ensure_*` fetch code in the subscriber
+and any non-pinned image reference). The image tag and the drift-guard
+pin are ONE value: bump them in the same commit.
+
 The pinned litellm-provider extension copy (`litellm-provider/`) is
 drift-guarded in CI against the kernel at the `KERNEL_CHART` tag — the
 same pattern as the skill drift guard.
